@@ -12,7 +12,7 @@ authors:
   - family-names: "Bruvik"
     given-names: "Emil"
 version: "1.2.0"
-date-released: "2026-11-06"
+date-released: "2026-11-19"
 repository-code: "https://github.com/EmilBruvik/CERFRES"
 identifiers:
   - type: doi
@@ -21,6 +21,9 @@ identifiers:
   - type: doi
     value: "10.5281/zenodo.19537306"
     description: "CERFRES output dataset, all versions"
+  - type: doi
+    value: "10.5281/zenodo.24364875"
+    description: "CERFRES output dataset, version 1.2.0"
 license: MIT
 keywords:
   - renewable energy

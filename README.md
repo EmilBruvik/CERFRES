@@ -2,6 +2,8 @@
 
 CERFRES is a framework for simulating high-resolution, hourly timeseries of Solar PV, Onshore Wind, and Offshore Wind power generation across Europe. The model maps individual power plant locations to a high-resolution weather grid, calculates physical power output from local weather conditions, and derives monthly correction factors against historical generation data. The published series are uncalibrated.
 
+The output dataset is on Zenodo. Version 1.2.0 is [10.5281/zenodo.24364875](https://doi.org/10.5281/zenodo.24364875), and [10.5281/zenodo.19537306](https://doi.org/10.5281/zenodo.19537306) always resolves to the latest version.
+
 ## Installation
 
 ### Requirements

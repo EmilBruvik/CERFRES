@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 (code: November 2026; dataset DOI pending)
+## 1.2.0 (19 November 2026; dataset [10.5281/zenodo.24364875](https://doi.org/10.5281/zenodo.24364875))
 
 This release changes `pv_power_mw_distributed` and the correction factors. These data are unchanged:
 
