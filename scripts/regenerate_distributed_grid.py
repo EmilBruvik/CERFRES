@@ -5,6 +5,15 @@ No weather data are needed. The country series pv_power_mw_2025 equals the farm 
 times its capacity scale, and the scale depends only on the trackers. The distributed part of
 the fixed 2025 fleet therefore follows from pv_power_mw_2025 alone.
 
+The grid holds the fixed 2025 fleet, so its distributed part uses the December 2025 distributed
+total (the capacity scale of select_pv_fleet) in every month, also for a country with a dated
+distributed table (Germany, MaStR) or an official-residual distributed PV (pv_distributed: the
+same rule at December 2025, D25 = official - the 2025 utility fleet). The month's distributed
+capacity enters only the as-built series pv_power_mw and its factors
+(weather_energy_monthly.distributed_fraction). Every modelled PV country has a population raster
+(POP_COUNTRY_TO_ISO3, scripts/fetch_worldpop.py), so countries without a distributed row before
+step 5b (Belgium, Bulgaria, ...) are spread by population too.
+
 All other variables are copied as raw compressed HDF5 chunks, so their stored bytes do not change.
 Country-series files are copied with only the `note` attribute replaced.
 """
@@ -26,6 +35,7 @@ os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
 import h5py
 import netCDF4
 import numpy as np
+import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -74,6 +84,11 @@ def build_geometry(sample_grid: Path, cache_path: Path) -> None:
     geometry: dict[str, AreaGeometry] = {}
     for country, area in zip(wem.countries_tracker, wem.countries_codes):
         fleet, scale = wem.select_pv_fleet(runner.pv.df_main, runner.pv.df_distributed, country, area)
+        if len(fleet):
+            fleet = fleet[wem.pv_fleet_2025_mask(fleet, country)].copy()  # the distributed residual's fleet
+            # effective 2025 capacity of rows scaled after the TZ removal (pv_regional_scaling)
+            fleet["Capacity (MW)"] = (pd.to_numeric(fleet["Capacity (MW)"], errors="coerce")
+                                      * wem.pv_regional_scaling.multiplier_2025(fleet, runner.pv.pv_scaling))
         if len(fleet):
             farm_y, farm_x = indexer.map_points(fleet["Latitude"].to_numpy(), fleet["Longitude"].to_numpy())
             fleet = fleet.assign(y_idx=farm_y, x_idx=farm_x)

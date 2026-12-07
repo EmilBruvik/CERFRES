@@ -43,6 +43,13 @@ if "functions" in sys.modules:
 import functions
 import config
 import factor_history
+import bidding_zones
+import fleet_sources
+import official_tables
+import pv_distributed
+import pv_regional_scaling
+import wind_fleet
+import wind_regional_scaling
 
 MONTHS = [
     ("01", "jan"), ("02", "feb"), ("03", "mar"), ("04", "apr"),
@@ -99,6 +106,30 @@ POP_COUNTRY_TO_ISO3 = {
     "Poland": "pol",
     "Portugal": "prt",
     "Sweden": "swe",
+    # step 5b: every other modelled PV country (WorldPop R2025A, scripts/fetch_worldpop.py), so a
+    # country whose distributed PV now comes from its official total (Belgium, Bulgaria, ...) is
+    # spread by population like the others, not over its farms
+    "Albania": "alb",
+    "Bosnia and Herzegovina": "bih",
+    "Belgium": "bel",
+    "Bulgaria": "bgr",
+    "Cyprus": "cyp",
+    "Estonia": "est",
+    "Croatia": "hrv",
+    "Ireland": "irl",
+    "Latvia": "lva",
+    "Moldova": "mda",
+    "Montenegro": "mne",
+    "North Macedonia": "mkd",
+    "Norway": "nor",
+    "Romania": "rou",
+    "Serbia": "srb",
+    "Slovenia": "svn",
+    "Slovakia": "svk",
+    "Kosovo": "xkx",
+    "Ukraine": "ukr",
+    # Åland Islands left out: WorldPop's ala raster has the global extent (17280 x 43200 cells, about 6 GB
+    # read whole), and Åland has no distributed PV (constant_scale, no GEM distributed row).
 }
 
 
@@ -136,21 +167,463 @@ DISTRIBUTED_PV_DESCRIPTION = (
 )
 
 
+BIDDING_ZONE_COL = "Bidding zone"
+#grid cell a farm's power is written to in the published gridded output: its own cell (y_idx,
+#x_idx), except rows of sources that may not be redistributed (fleet_sources.published_cells: the
+#cell at the centre of their 0.25 degree box, where a box with fewer than
+#config.PUBLISH_MIN_RESTRICTED_ROWS of them in the published fleet is merged into the nearest box of
+#the same country, zone and bucket that has enough; step 8). The power itself is modelled at the own
+#cell. load_wind_tracker / load_pv_tracker set the published coordinates once for the whole table.
+GRID_Y, GRID_X = "grid_y_idx", "grid_x_idx"
+
+
+def add_grid_cells(df_country: pd.DataFrame, indexer, fleet_mask: np.ndarray | None = None) -> pd.DataFrame:
+    """Set GRID_Y / GRID_X (in place; see above) after y_idx / x_idx, and return df_country.
+
+    fleet_mask: the rows of the published (2025) fleet. Where the table has no published coordinates
+    (fleet_sources.PUBLISH_LAT), they are computed here for these rows with that one state. Raises
+    ValueError if a published cell would then hold 1 to k-1 restricted rows of the fleet."""
+    restricted = fleet_sources.restricted_mask(df_country)
+    df_country[GRID_Y] = df_country["y_idx"]
+    df_country[GRID_X] = df_country["x_idx"]
+    if restricted.any():
+        if fleet_sources.PUBLISH_LAT not in df_country.columns:
+            states = None if fleet_mask is None else [np.asarray(fleet_mask, dtype=bool)]
+            fleet_sources.add_publish_coordinates(df_country, states=states, zone_col=BIDDING_ZONE_COL, verbose=False)
+        lat, lon = fleet_sources.published_coordinates(df_country)
+        gy, gx = indexer.map_points(lat[restricted], lon[restricted])
+        df_country.loc[restricted, GRID_Y] = gy
+        df_country.loc[restricted, GRID_X] = gx
+        k = fleet_sources.publish_min_rows()
+        counts = fleet_sources.restricted_cell_counts(df_country, GRID_Y, GRID_X, fleet_mask)
+        thin = counts[(counts > 0) & (counts < k)]
+        if len(thin):
+            raise ValueError(f"{len(thin)} published grid cells would hold fewer than {k} restricted rows "
+                             f"(e.g. cell {thin.index[0]}: {int(thin.iloc[0])})")
+    return df_country
+
+
+def _zones_from_place_names(df_country: pd.DataFrame, country: str, location_cols: list[str]) -> pd.Series:
+    """Fallback zone from place names; the first zone whose names match wins."""
+    zone = pd.Series(None, index=df_country.index, dtype=object)
+    for code in bidding_zones.COUNTRY_ZONES[country]:
+        names = functions.get_bidding_zone_mapping(code)
+        match = pd.Series(False, index=df_country.index)
+        for col in location_cols:
+            if col in df_country.columns:
+                match |= df_country[col].isin(names)
+        zone[match & zone.isna()] = code
+    return zone
+
+
+def add_bidding_zones(df: pd.DataFrame, location_cols: list[str]) -> pd.DataFrame:
+    """Add BIDDING_ZONE_COL to a tracker table, in place, and return it.
+
+    Norwegian and Swedish rows get their zone from Latitude and Longitude (bidding_zones).
+    Rows without valid coordinates fall back to place names in location_cols. Rows of other
+    countries get None. Compute this once per tracker table; _filter_to_area reads it.
+    """
+    zone = pd.Series(None, index=df.index, dtype=object)
+    for country in bidding_zones.COUNTRY_ZONES:
+        rows = df["Country/Area"] == country
+        if not rows.any():
+            continue
+        sub = df[rows]
+        lat = pd.to_numeric(sub["Latitude"], errors="coerce").to_numpy(dtype=float)
+        lon = pd.to_numeric(sub["Longitude"], errors="coerce").to_numpy(dtype=float)
+        labels = sub["Project Name"].astype(str).to_numpy() if "Project Name" in sub.columns else None
+        coord_zone = pd.Series(bidding_zones.assign_zones(lat, lon, country, labels=labels), index=sub.index)
+        no_coords = coord_zone.isna()
+        if no_coords.any():
+            by_name = _zones_from_place_names(sub[no_coords], country, location_cols)
+            coord_zone[no_coords] = by_name
+            mw = pd.to_numeric(sub.loc[no_coords, "Capacity (MW)"], errors="coerce").fillna(0.0).sum()
+            print(
+                f"Warning: {int(no_coords.sum())} {country} rows ({mw:.1f} MW) have no valid coordinates; "
+                f"bidding zone taken from place names, {int(by_name.isna().sum())} of them match no zone.",
+                flush=True,
+            )
+        zone[rows] = coord_zone
+    df[BIDDING_ZONE_COL] = zone
+    return df
+
+
 def _filter_to_area(df_country: pd.DataFrame, area_code: str, location_cols: list[str]) -> pd.DataFrame:
-    """Reduce a country's tracker rows to one bidding zone. Other areas pass through."""
+    """Reduce a country's tracker rows to one bidding zone. Other areas pass through.
+
+    NO, SE and DK zones use BIDDING_ZONE_COL (from the polygons; step 8 for DK, which was split at
+    longitude 10.9 E before). If the table does not have it (add_bidding_zones was not called), it
+    is computed here for these rows.
+    """
     if area_code not in ZONES:
         return df_country
-    if area_code.startswith('DK'):
-        lon_vals = pd.to_numeric(df_country['Longitude'], errors='coerce')
-        if area_code == 'DK1':
-            return df_country[lon_vals < 10.9].copy()
-        return df_country[lon_vals >= 10.9].copy()  # DK2
-    zone_cities = functions.get_bidding_zone_mapping(area_code)
-    mask = pd.Series(False, index=df_country.index)
-    for col in location_cols:
-        if col in df_country.columns:
-            mask |= df_country[col].isin(zone_cities)
-    return df_country[mask].copy()
+    if BIDDING_ZONE_COL not in df_country.columns:
+        df_country = add_bidding_zones(df_country.copy(), location_cols)
+    return df_country[df_country[BIDDING_ZONE_COL] == area_code].copy()
+
+
+def load_wind_tracker(
+    exclusions_path: str | Path | None = None,
+    corrections_path: str | Path | None = None,
+    verbose: bool = True,
+    sources: dict[str, str] | None = None,
+    loaders: dict | None = None,
+    gem: pd.DataFrame | None = None,
+    history: dict[str, bool] | None = None,
+    official: pd.DataFrame | None = None,
+    wind_scaling: dict[str, dict] | None = None,
+    wind_placement: dict[str, dict] | None = None,
+    cells: dict[str, pd.DataFrame] | None = None,
+    additions_path: str | Path | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The wind farm table (fleet_sources standard table) with bidding zones, as (kept, excluded).
+
+    GEM's two wind tracker tables are concatenated and standardized. The correction list
+    (config.WIND_FLEET_CORRECTIONS_CSV by default) fills missing start years and fixes statuses,
+    and the rows in the exclusion list (config.WIND_FLEET_EXCLUSIONS_CSV by default) are split
+    off; they belong to no fleet. Both lists name GEM rows, so they apply to GEM before any
+    source replaces it (a GEM supplement then sees the corrected rows, and never an excluded
+    one). Then, for each country in sources (config.WIND_FLEET_SOURCES by default) with a source
+    other than GEM, its GEM rows of the installation types that source covers are replaced by the
+    source's rows (fleet_sources.apply_fleet_sources; loaders defaults to
+    fleet_sources.WIND_LOADERS), and bidding zones are added to the kept and the excluded rows.
+    With GEM for every country, indices are those of the concatenated tables. verbose prints one
+    line per applied correction and per replaced country. gem: the raw GEM table (for tests).
+    history: country -> synthetic retired farms on/off (default config.WIND_SYNTHETIC_HISTORY;
+    {} gives the register fleets alone); official: the official table they are fitted to.
+    wind_scaling: country -> regional wind scaling entry (default config.WIND_REGIONAL_SCALING;
+    {} gives the farm list alone): the onshore capacity missing from the farm list is appended
+    as CERFRES estimate rows at existing farms (wind_regional_scaling.apply), after the source
+    replacement and before the bidding zones.
+    wind_placement: country -> placement entry (default config.WIND_PLACEMENT; {} gives step 6's
+    placement): undated real farms get imputed starts first, the estimate rows go to real farms with
+    a cap per farm and the rest to grid points (farm_placement.py); cells: country -> grid cells
+    (default population_cells).
+    additions_path: the register additions (default config.WIND_FLEET_ADDITIONS_CSV; "" for none):
+    farms an openly licensed register lists and GEM lacks, appended after the source replacement and
+    before the regional scaling (append_additions; step 7b).
+    """
+    if gem is None:
+        gem = pd.concat(
+            [_read_tracker_csv(config.WIND_TRACKER_CSV), _read_tracker_csv(config.WIND_TRACKER_BELOW_CSV)],
+            ignore_index=True,
+        )
+    df = fleet_sources.standardize(gem, fleet_sources.WIND, source=fleet_sources.gem_source_label(config.WIND_TRACKER_CSV))
+    corr_path = config.WIND_FLEET_CORRECTIONS_CSV if corrections_path is None else corrections_path
+    df, _ = wind_fleet.apply_corrections(df, wind_fleet.read_corrections(corr_path), verbose=verbose)
+    excl_path = config.WIND_FLEET_EXCLUSIONS_CSV if exclusions_path is None else exclusions_path
+    gem_kept, excluded = wind_fleet.apply_exclusions(df, wind_fleet.read_exclusions(excl_path))
+    sources = config.WIND_FLEET_SOURCES if sources is None else sources
+    df = fleet_sources.apply_fleet_sources(
+        gem_kept, sources, fleet_sources.WIND, loaders,
+        verbose=verbose, history=history, official=official,
+    )
+    add_path = getattr(config, "WIND_FLEET_ADDITIONS_CSV", None) if additions_path is None else additions_path
+    if add_path:
+        df = append_additions(df, wind_fleet.read_additions(add_path), sources, verbose=verbose)
+    scaling = official_tables.config_entries(config.WIND_REGIONAL_SCALING) if wind_scaling is None else wind_scaling
+    if scaling:
+        if official is None:
+            official = official_tables.read_wind()
+        placement = config.WIND_PLACEMENT if wind_placement is None else wind_placement
+        placement = {c: e for c, e in placement.items() if c in scaling}
+        if cells is None:
+            cells = placement_cells(placement)
+        df = wind_regional_scaling.apply(df, official, scaling, country_area_codes(), verbose=verbose,
+                                         placement=placement, cells=cells)
+    if df is not gem_kept:  # a fresh RangeIndex: keep the excluded rows' labels apart from it (wind_fleet_qa)
+        excluded = excluded.set_axis(pd.RangeIndex(len(df), len(df) + len(excluded)))
+    df = add_bidding_zones(df, LOCATION_COLS_WIND)
+    if fleet_sources.restricted_mask(df).any():  # the published grid holds the fixed 2025 fleet
+        fleet_sources.add_publish_coordinates(df, states=[wind_fleet.in_fleet_2025(df)], zone_col=BIDDING_ZONE_COL,
+                                              verbose=verbose)
+    return df, add_bidding_zones(excluded, LOCATION_COLS_WIND)
+
+
+def append_additions(df: pd.DataFrame, additions: pd.DataFrame, sources: dict[str, str] | None,
+                     verbose: bool = True) -> pd.DataFrame:
+    """df with the register additions (wind_fleet.read_additions) appended as standard rows and a
+    fresh RangeIndex; df unchanged (same object) without additions. A country whose farm list is a
+    national source (sources) takes none: its register is the farm list (ValueError)."""
+    if additions is None or additions.empty:
+        return df
+    replaced = sorted(set(additions["Country"]) & {c for c, s in (sources or {}).items() if s != fleet_sources.GEM})
+    if replaced:
+        raise ValueError(f"register additions for countries whose farm list is a national source: {replaced}")
+    rows = fleet_sources.standardize(wind_fleet.addition_rows(additions), fleet_sources.WIND, numeric=True)
+    out = pd.concat([df, rows], ignore_index=True)
+    fleet_sources.check_unique_ids(out, "wind fleet with register additions")
+    if verbose:
+        for (country, src), g in rows.groupby(["Country/Area", "Source"]):
+            print(f"Wind register additions {country}: {len(g)} farms, {g['Capacity (MW)'].sum():.1f} MW ({src})",
+                  flush=True)
+    return out
+
+
+def area_labels(df: pd.DataFrame, location_cols: list[str]) -> pd.Series:
+    """Area code (countries_codes) of each tracker row, as _filter_to_area assigns it; None if none."""
+    area = pd.Series(None, index=df.index, dtype=object)
+    for country, code in zip(countries_tracker, countries_codes):
+        rows = df[df["Country/Area"] == country]
+        if len(rows):
+            area[_filter_to_area(rows, code, location_cols).index] = code
+    return area
+
+
+def wind_fleet_qa(kept: pd.DataFrame, excluded: pd.DataFrame) -> pd.DataFrame:
+    """Wind rows of the modelled countries that the pipeline drops from the 2025 fleet, with reasons.
+
+    See wind_fleet.qa_table. Only countries that have wind modelled (functions.WIND_COUNTRIES)
+    are listed.
+    """
+    countries = {c for c in countries_tracker if functions.operating_farms(c, "wind")}
+    both = pd.concat([kept, excluded.drop(columns="Exclusion reason")])
+    return wind_fleet.qa_table(kept, excluded, area=area_labels(both, LOCATION_COLS_WIND), countries=countries)
+
+
+_CELLS_CACHE: dict[tuple, pd.DataFrame | None] = {}
+
+
+def population_cells(country: str, deg: float = 0.25, pop_dir: str | Path | None = None) -> pd.DataFrame | None:
+    """The country's populated cells of deg degrees (farm_placement.CELL_COLUMNS: cell, the
+    population-weighted centroid, population) from its WorldPop 2026 raster, the raster the
+    distributed-PV grid uses (config.SOLAR_POPULATION_DIR, PV_POPULATION_DISTRIBUTION_DIR); None
+    where the country has none. Read once per country and cell size."""
+    import farm_placement
+
+    pop_dir = Path(pop_dir or os.environ.get("PV_POPULATION_DISTRIBUTION_DIR", str(config.SOLAR_POPULATION_DIR)))
+    key = (country, float(deg), str(pop_dir))
+    if key in _CELLS_CACHE:
+        return _CELLS_CACHE[key]
+    iso3 = POP_COUNTRY_TO_ISO3.get(country)
+    files = sorted(pop_dir.glob(f"{iso3}_pop_2026_*_v1.tif")) if iso3 and pop_dir.is_dir() else []
+    out = None
+    if files:
+        with rasterio.open(files[0]) as src:
+            data = np.asarray(src.read(1, masked=True).filled(0.0), dtype=np.float64)
+            r, c = np.where(np.isfinite(data) & (data > 0.0))
+            lon, lat = rasterio.transform.xy(src.transform, r, c, offset="center")
+            out = farm_placement.aggregate_cells(np.asarray(lat), np.asarray(lon), data[r, c], deg)
+        del data
+    else:
+        print(f"population_cells: no WorldPop raster for {country} in {pop_dir}; grid points from the farms",
+              flush=True)
+    _CELLS_CACHE[key] = out
+    return out
+
+
+def placement_cells(placement: dict[str, dict]) -> dict[str, pd.DataFrame]:
+    """Country -> population_cells for the countries of a placement config (WIND_PLACEMENT,
+    PV_PLACEMENT), at their grid_deg."""
+    import farm_placement
+
+    out = {}
+    for country, entry in placement.items():
+        spec = farm_placement.spec_from_config(country, entry)
+        cells = population_cells(country, spec.grid_deg)
+        if cells is not None:
+            out[country] = cells
+    return out
+
+
+def country_area_codes() -> dict[str, str]:
+    """Tracker country -> code in the official tables ("Germany (DE)" -> DE; DK, NO, SE added)."""
+    import re
+    codes = {}
+    for country, label in zip(countries_tracker, countries_codes):
+        m = re.search(r"\(([^)]+)\)$", label)
+        if m:
+            codes[country] = m.group(1)
+    codes.update({"Denmark": "DK", "Norway": "NO", "Sweden": "SE"})  # zones only in the pipeline
+    return codes
+
+
+def load_pv_tracker(
+    sources: dict[str, str] | None = None, loaders: dict | None = None, verbose: bool = True,
+    gem: pd.DataFrame | None = None, drop_tz: bool | None = None, targets: pd.DataFrame | None = None,
+    tz_scaling: dict[str, str] | None = None, official_shape: bool | None = None,
+    official: pd.DataFrame | None = None, pv_placement: dict[str, dict] | None = None,
+    cells: dict[str, pd.DataFrame] | None = None,
+) -> pd.DataFrame:
+    """The utility PV farm table (fleet_sources standard PV table) with bidding zones.
+
+    GEM's solar tracker, standardized; each country in sources (config.PV_FLEET_SOURCES by
+    default) with a source other than GEM gets that source's rows instead of GEM's. gem: the raw
+    GEM table (for tests).
+
+    drop_tz (default config.PV_DROP_TZ): drop GEM's rows with a TransitionZero ID and scale the
+    remaining rows of each country that lost some (pv_regional_scaling.apply): to the regional
+    targets (targets, default config.PV_REGIONAL_TARGETS_CSV) where a country has them, else
+    like for like (one factor per country that restores the 2025 utility capacity of the TZ
+    rows). The factors are in df.attrs["pv_scaling"] (pv_regional_scaling.get_scaling); Capacity
+    (MW) is unchanged. tz_scaling overrides config.PV_TZ_SCALING. With drop_tz False the table is
+    as before.
+
+    official_shape (default config.PV_TZ_OFFICIAL_SHAPE): like-for-like countries with m above
+    config.PV_TZ_SHAPE_MIN_M and an "official_residual" distributed method take their timing from
+    the official total (pv_regional_scaling.apply, shape); official: the official PV table
+    (default official_tables.pv_csv(): the full table, else the filtered one with a warning).
+
+    pv_placement (default config.PV_PLACEMENT; {} gives step 6's placement): regional countries
+    listed there bring in their undated farms first (imputed starts), cap the multiplier per farm
+    and put the rest on grid points weighted by population (pv_regional_scaling.scale_country_placed);
+    cells: country -> grid cells (default population_cells).
+    """
+    if gem is None:
+        gem = _read_tracker_csv(config.SOLAR_TRACKER_CSV)
+    df = fleet_sources.standardize(gem, fleet_sources.PV, source=fleet_sources.gem_source_label(config.SOLAR_TRACKER_CSV))
+    df = fleet_sources.apply_fleet_sources(
+        df, config.PV_FLEET_SOURCES if sources is None else sources, fleet_sources.PV, loaders, verbose=verbose
+    )
+    if (config.PV_DROP_TZ if drop_tz is None else drop_tz) and pv_regional_scaling.is_tz(df).any():
+        if targets is None:
+            targets = pv_regional_scaling.read_targets(config.PV_REGIONAL_TARGETS_CSV)
+        scaling_override = config.PV_TZ_SCALING if tz_scaling is None else tz_scaling
+        shape = None
+        if config.PV_TZ_OFFICIAL_SHAPE if official_shape is None else official_shape:
+            shape = official_shape_series(official)
+        placement = config.PV_PLACEMENT if pv_placement is None else pv_placement
+        if cells is None:
+            cells = placement_cells(placement)
+        df = pv_regional_scaling.apply(df, targets, pv_statuses, override=scaling_override, verbose=verbose,
+                                       shape=shape, shape_min_m=config.PV_TZ_SHAPE_MIN_M,
+                                       timing=config.PV_TZ_TIMING, placement=placement, cells=cells)
+    scaling = pv_regional_scaling.get_scaling(df)
+    df = add_bidding_zones(df, LOCATION_COLS_PV)
+    if fleet_sources.restricted_mask(df).any():  # the published grid holds the PV 2025 fleet
+        in25 = np.zeros(len(df), dtype=bool)
+        for c in df["Country/Area"].dropna().unique():
+            rows = (df["Country/Area"] == c).to_numpy()
+            in25[rows] = wind_fleet.in_pv_fleet_2025(df[rows], pv_statuses(c))
+        fleet_sources.add_publish_coordinates(df, states=[in25], zone_col=BIDDING_ZONE_COL, verbose=verbose)
+    if scaling is not None:
+        df.attrs[pv_regional_scaling.ATTR] = scaling
+    return df
+
+
+def load_distributed_pv_tracker(
+    sources: dict[str, str] | None = None, loaders: dict | None = None, verbose: bool = True,
+    gem: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """GEM's distributed-PV tracker; a country whose PV source (config.PV_FLEET_SOURCES by
+    default) gives distributed rows gets those instead (fleet_sources.apply_distributed_sources:
+    MaStR for Germany, with commissioning and end dates). gem: the raw table (for tests)."""
+    if gem is None:
+        gem = _read_tracker_csv(config.SOLAR_TRACKER_DISTRIBUTED_CSV)
+    return fleet_sources.apply_distributed_sources(
+        gem, config.PV_FLEET_SOURCES if sources is None else sources, loaders, verbose=verbose
+    )
+
+
+_OFFICIAL_PV_CACHE: dict[str, pd.DataFrame] = {}
+
+
+def official_pv_table(path: str | Path | None = None) -> pd.DataFrame:
+    """The official PV table (official_tables.pv_csv(): the full table outside git, else the
+    filtered one in data/ with a warning), read once per path."""
+    key = str(official_tables.pv_csv() if path is None else path)
+    if key not in _OFFICIAL_PV_CACHE:
+        _OFFICIAL_PV_CACHE[key] = wind_fleet.read_official(key)
+    return _OFFICIAL_PV_CACHE[key]
+
+
+def official_shape_series(official: pd.DataFrame | None = None, methods: dict | None = None,
+                          series: dict | None = None, timing: dict | None = None) -> dict[str, pd.DataFrame]:
+    """Country -> official year-end PV totals (pv_distributed.official_year_ends) for the countries
+    whose official series is usable (method "official_residual", or forced by config.PV_TZ_TIMING):
+    the shape of the like-for-like timing option (pv_regional_scaling.apply)."""
+    official = official_pv_table() if official is None else official
+    methods = config.PV_DISTRIBUTED_METHOD if methods is None else methods
+    series = official_tables.config_entries(config.PV_DISTRIBUTED_SERIES) if series is None else series
+    timing = config.PV_TZ_TIMING if timing is None else timing
+    codes = country_area_codes()
+    out = {}
+    for country in set(methods) | set(timing):
+        usable = methods.get(country) == pv_distributed.RESIDUAL or timing.get(country) == pv_regional_scaling.SHAPE
+        if not usable or country not in codes:
+            continue
+        spec = series.get(country) or {}
+        ye = pv_distributed.official_year_ends(official, codes[country], spec.get("sources"))
+        if spec.get("per_year_basis"):   # step 8: each value in its own AC/DC basis, as the residual reads it
+            ye = pv_distributed.to_rating(ye, spec.get("rating", pv_distributed.MWAC))
+        if len(ye):
+            out[country] = ye
+    return out
+
+
+# Distributed-PV model (pv_distributed) per pair of farm tables, built on first use with config's
+# methods and the official PV table; set_distributed_model replaces it (tests, QA before/after).
+_DIST_MODELS: list = []
+
+
+def set_distributed_model(df_main: pd.DataFrame, df_distributed: pd.DataFrame, model) -> None:
+    import weakref
+
+    _DIST_MODELS[:] = [e for e in _DIST_MODELS if e[0]() is not None and e[1]() is not None
+                       and not (e[0]() is df_main and e[1]() is df_distributed)]
+    _DIST_MODELS.append((weakref.ref(df_main), weakref.ref(df_distributed), model))
+
+
+def build_distributed_model(df_main: pd.DataFrame, df_distributed: pd.DataFrame, methods: dict | None = None,
+                            official: pd.DataFrame | None = None, series: dict | None = None,
+                            pre_tz: bool | None = None, verbose: bool = False):
+    """pv_distributed.build with config's defaults (PV_DISTRIBUTED_METHOD, PV_DISTRIBUTED_SERIES,
+    PV_CONSTANT_SCALE_PRE_TZ; the official PV table and the series' sources from official_tables)."""
+    return pv_distributed.build(
+        df_main, df_distributed,
+        official_pv_table() if official is None else official,
+        pv_statuses, country_area_codes(),
+        config.PV_DISTRIBUTED_METHOD if methods is None else methods,
+        official_tables.config_entries(config.PV_DISTRIBUTED_SERIES) if series is None else series,
+        pre_tz=config.PV_CONSTANT_SCALE_PRE_TZ if pre_tz is None else pre_tz,
+        distributed_2025=lambda c: distributed_2025_mw(df_distributed, c),
+        verbose=verbose,
+    )
+
+
+def distributed_model(df_main: pd.DataFrame, df_distributed: pd.DataFrame):
+    """The pv_distributed.DistributedModel of these two tables (built once, then cached)."""
+    for ref_main, ref_dist, model in _DIST_MODELS:
+        if ref_main() is df_main and ref_dist() is df_distributed:
+            return model
+    model = build_distributed_model(df_main, df_distributed)
+    set_distributed_model(df_main, df_distributed, model)
+    return model
+
+
+def distributed_fraction(df_main: pd.DataFrame, df_distributed: pd.DataFrame, country: str, year: int,
+                         month: int, capacity_scale: float) -> float | None:
+    """f such that the as-built series = utility as-built + the 2025 utility series x f, or None
+    for a country whose distributed PV grows with the utility fleet (utility x capacity_scale).
+    official_residual: D(t) / U25 (pv_distributed). dated_register: (scale - 1) x the month's
+    distributed MW over December 2025's (distributed_ratio)."""
+    model = distributed_model(df_main, df_distributed)
+    res = model.residuals.get(country)
+    if res is not None:
+        return res.fraction(year, month)
+    ratio = distributed_ratio(df_distributed, country, year, month)
+    if ratio is None:
+        return None
+    return (capacity_scale - 1.0) * ratio
+
+
+def asbuilt_pv_with_fraction(asbuilt, fleet_2025, capacity_scale: float, fraction: float | None):
+    """As-built PV including distributed PV (power or capacity): asbuilt x capacity_scale where
+    fraction is None (distributed grows with the utility fleet), else asbuilt + fleet_2025 x
+    fraction (distributed_fraction)."""
+    if fraction is None:
+        return asbuilt * capacity_scale
+    return asbuilt + fleet_2025 * fraction
+
+
+def pv_statuses(country: str) -> tuple[str, ...]:
+    """PV statuses that count without an end for a country (empty: PV not modelled)."""
+    return tuple(functions.operating_farms(country, "solar"))
+
+
+def pv_fleet_2025_mask(df: pd.DataFrame, country: str) -> np.ndarray:
+    """Rows of the fixed 2025 PV fleet (wind_fleet.in_pv_fleet_2025)."""
+    return wind_fleet.in_pv_fleet_2025(df, pv_statuses(country))
 
 
 def select_pv_fleet(
@@ -159,27 +632,37 @@ def select_pv_fleet(
     country: str,
     area_code: str,
 ) -> tuple[pd.DataFrame, float]:
-    """Return an area's geo-located operating PV farms and its distributed capacity scale.
+    """Return an area's geo-located PV farms and its distributed capacity scale.
 
-    The country series equal the farm sum times this scale, and the scale depends only on the
-    trackers. A country without a row in the distributed tracker gets a scale of 1.
+    The farms are every row that is in operation at some time (wind_fleet.ever_in_operation:
+    a counted status and a start), plus the undated operating rows of the 2025 fleet; callers
+    pick a fleet with pv_fleet_2025_mask or wind_fleet.in_operation. The scale is computed from
+    the 2025 fleet only: the _2025 country series equal the farm sum times this scale, and the
+    scale depends only on the trackers. The as-built series use it through
+    asbuilt_pv_with_distributed (with the month's distributed capacity where the distributed
+    table is dated). A country without a row in the distributed tracker gets a scale of 1.
+    Rows scaled for the TZ removal (pv_regional_scaling) count with their 2025 multiplier.
+
+    Step 5b (distributed_model, config.PV_DISTRIBUTED_METHOD): an "official_residual" country's
+    scale is 1 + D25 / U25 in MWac-equivalent (pv_distributed; the same in each of its zones, so
+    zones share D by their 2025 utility); a "constant_scale" country scaled like for like after the
+    TZ drop takes its scale from the utility before the drop (config.PV_CONSTANT_SCALE_PRE_TZ).
     """
     df_country_all = df_main[df_main["Country/Area"] == country].copy()
     df_country = _filter_to_area(df_country_all.copy(), area_code, LOCATION_COLS_PV)
     if len(df_country) == 0:
         return df_country, 1.0
 
-    op_status = set(functions.operating_farms(country, "solar"))
-    df_country_all = df_country_all[df_country_all["Status"].isin(op_status)].copy()
-    df_country = df_country[df_country["Status"].isin(op_status)].copy()
+    statuses = pv_statuses(country)
 
-    df_dist_country = df_distributed[df_distributed["Country/Area"] == country].copy()
-    if "Status" in df_dist_country.columns:
-        df_dist_country = df_dist_country[df_dist_country["Status"].isin(op_status)].copy()
-    distributed_capacity = pd.to_numeric(
-        df_dist_country.get("Capacity (MW)", pd.Series(dtype=float)),
-        errors="coerce",
-    ).fillna(0.0).sum()
+    def candidates(df: pd.DataFrame) -> pd.DataFrame:
+        keep = wind_fleet.ever_in_operation(df, statuses) | wind_fleet.in_pv_fleet_2025(df, statuses)
+        return df[keep].copy()
+
+    df_country_all = candidates(df_country_all)
+    df_country = candidates(df_country)
+
+    distributed_capacity = distributed_2025_mw(df_distributed, country)
 
     df_country_all["Latitude"] = pd.to_numeric(df_country_all["Latitude"], errors="coerce")
     df_country_all["Longitude"] = pd.to_numeric(df_country_all["Longitude"], errors="coerce")
@@ -193,12 +676,25 @@ def select_pv_fleet(
         return df_country, 1.0
 
     capacity_scale = 1.0
-    total_capacity = pd.to_numeric(df_country["Capacity (MW)"], errors="coerce").fillna(0.0).sum()
-    total_capacity_country = pd.to_numeric(df_country_all["Capacity (MW)"], errors="coerce").fillna(0.0).sum()
+    fleet_area = df_country[pv_fleet_2025_mask(df_country, country)]
+    fleet_country = df_country_all[pv_fleet_2025_mask(df_country_all, country)]
+    # Effective 2025 capacity: rows scaled for the TZ removal count with their 2025 multiplier.
+    scaling = pv_regional_scaling.get_scaling(df_main)
+    total_capacity = float((pd.to_numeric(fleet_area["Capacity (MW)"], errors="coerce").fillna(0.0)
+                            * pv_regional_scaling.multiplier_2025(fleet_area, scaling)).sum())
+    total_capacity_country = float((pd.to_numeric(fleet_country["Capacity (MW)"], errors="coerce").fillna(0.0)
+                                    * pv_regional_scaling.multiplier_2025(fleet_country, scaling)).sum())
 
     distributed_capacity_effective = float(distributed_capacity)
     if area_code in ZONES and total_capacity_country > 0 and distributed_capacity > 0:
         distributed_capacity_effective = float(distributed_capacity * (total_capacity / total_capacity_country))
+
+    model = distributed_model(df_main, df_distributed)
+    res = model.residuals.get(country)
+    if res is not None:
+        return df_country, (res.scale_2025 if total_capacity > 0 else 1.0)
+    if country in model.pre_tz_scale and total_capacity > 0:
+        return df_country, float(model.pre_tz_scale[country])
 
     if total_capacity > 0 and distributed_capacity_effective > 0:
         capacity_scale = float((total_capacity + distributed_capacity_effective) / total_capacity)
@@ -209,6 +705,68 @@ def select_pv_fleet(
             flush=True,
         )
     return df_country, capacity_scale
+
+
+def distributed_2025_mw(df_distributed: pd.DataFrame, country: str) -> float:
+    """The country's distributed PV in the PV 2025 fleet (wind_fleet.in_pv_fleet_2025): GEM's
+    undated rows by status, as before; dated rows (a register's, e.g. MaStR) where in operation
+    in December 2025, including rows retired later. This total sets the capacity scale."""
+    rows = df_distributed[df_distributed["Country/Area"] == country]
+    if "Status" in rows.columns:
+        rows = rows[wind_fleet.in_pv_fleet_2025(rows, pv_statuses(country))]
+    return float(pd.to_numeric(rows.get("Capacity (MW)", pd.Series(dtype=float)), errors="coerce").fillna(0.0).sum())
+
+
+def dated_distributed_rows(df_distributed: pd.DataFrame, country: str) -> pd.DataFrame | None:
+    """The country's distributed rows if they form a dated table (every row has a Start date,
+    e.g. MaStR's rows per commissioning month), else None (GEM's single undated value)."""
+    rows = df_distributed[df_distributed["Country/Area"] == country]
+    if rows.empty or "Start date" not in rows.columns:
+        return None
+    if pd.to_datetime(rows["Start date"], errors="coerce").isna().any():
+        return None
+    return rows
+
+
+def distributed_mw(df_distributed: pd.DataFrame, country: str, year: int, month: int | None = None,
+                   day=None) -> float | None:
+    """Distributed PV in operation (wind_fleet.in_operation in the month, or operating_on the day)
+    from a dated distributed table; None for a country without one."""
+    rows = dated_distributed_rows(df_distributed, country)
+    if rows is None:
+        return None
+    statuses = pv_statuses(country)
+    active = (wind_fleet.operating_on(rows, day, statuses) if day is not None
+              else wind_fleet.in_operation(rows, year, month, statuses))
+    return float(pd.to_numeric(rows["Capacity (MW)"], errors="coerce").fillna(0.0).to_numpy()[active].sum())
+
+
+def distributed_ratio(df_distributed: pd.DataFrame, country: str, year: int, month: int | None = None,
+                      day=None) -> float | None:
+    """Distributed PV in operation in the month (or on the day) over the 2025 fleet's distributed
+    PV (distributed_2025_mw), from a dated distributed table; None for a country without one (or
+    with no distributed PV in 2025)."""
+    now = distributed_mw(df_distributed, country, year, month, day)
+    if now is None:
+        return None
+    ref = distributed_2025_mw(df_distributed, country)
+    return now / ref if ref > 0 else None
+
+
+def asbuilt_pv_with_distributed(asbuilt, fleet_2025, capacity_scale: float, ratio: float | None):
+    """As-built PV including distributed PV, as power (MW series) or capacity (MW).
+
+    Without a dated distributed table (ratio None), distributed PV grows with the as-built
+    utility fleet: asbuilt x capacity_scale (the method of v1.2.0). With one, the distributed
+    part is that of the fixed 2025 fleet, fleet_2025 x (capacity_scale - 1), times the month's
+    distributed capacity over 2025's (ratio): the capacity is the register's for the month, and
+    the profile per MW is the 2025 distributed series' (the one the grid spreads by population).
+    In capacity terms (asbuilt and fleet_2025 the utility MW) this is utility + the month's
+    distributed MW (times the area's share in a zone).
+    """
+    if ratio is None:
+        return asbuilt * capacity_scale
+    return asbuilt + fleet_2025 * (capacity_scale - 1.0) * ratio
 
 
 def distributed_pv_residual(fleet_total_mw: np.ndarray, farm_total_mw: np.ndarray) -> np.ndarray:
@@ -330,8 +888,10 @@ class ActualGenerationLoader:
 class PVCalculator:
     def __init__(self, n_jobs: int = 8):
         self.n_jobs = n_jobs
-        self.df_main = _read_tracker_csv(config.SOLAR_TRACKER_CSV)
-        self.df_distributed = _read_tracker_csv(config.SOLAR_TRACKER_DISTRIBUTED_CSV)
+        self.df_main = load_pv_tracker()
+        self.df_distributed = load_distributed_pv_tracker()
+        # Per-row, per-month multipliers for the countries scaled after the TZ removal (None if none).
+        self.pv_scaling = pv_regional_scaling.get_scaling(self.df_main)
 
     @staticmethod
     def _deaccumulate_robust(da: xr.DataArray) -> xr.DataArray:
@@ -402,12 +962,25 @@ class PVCalculator:
         lat = df_country["Latitude"].to_numpy()
         lon = df_country["Longitude"].to_numpy()
         y_idx, x_idx = indexer.map_points(lat, lon)
-        
+
         df_country['y_idx'] = y_idx
         df_country['x_idx'] = x_idx
+        add_grid_cells(df_country, indexer, wind_fleet.in_pv_fleet_2025(df_country, pv_statuses(country)))
 
-        start_year = pd.to_numeric(df_country["Start year"], errors="coerce").to_numpy()
-        asbuilt_mask = np.isfinite(start_year) & (start_year <= ms.prod_year)
+        # As-built: in operation in this month (wind_fleet.in_operation). The fixed 2025 fleet:
+        # in operation in December 2025, plus undated operating farms. estimate_power_final's
+        # status check is skipped: these masks decide which rows count (a retired farm counts
+        # before its end), and the status does not enter the power model.
+        statuses = pv_statuses(country)
+        asbuilt_mask = wind_fleet.in_operation(df_country, ms.prod_year, int(ms.month_number), statuses)
+        fleet_2025_mask = wind_fleet.in_pv_fleet_2025(df_country, statuses)
+        rows_to_model = np.flatnonzero(asbuilt_mask | fleet_2025_mask)
+        # Countries whose TZ rows were dropped: the remaining rows' output is scaled to the
+        # regional (or national) target of the month, or of December 2025 for the 2025 fleet
+        # (pv_regional_scaling). 1 elsewhere. The power model gets the GEM capacity.
+        scaling = getattr(self, "pv_scaling", None)
+        mult_asbuilt = pv_regional_scaling.multiplier(df_country, ms.prod_year, int(ms.month_number), scaling)
+        mult_2025 = pv_regional_scaling.multiplier_2025(df_country, scaling)
 
         def compute_farm(i: int):
             row = df_country.iloc[i]
@@ -429,15 +1002,16 @@ class PVCalculator:
                 performance_ratio=0.9,
                 start_year=row["Start year"],
                 prod_year=ms.prod_year,
-                enforce_start_year=False, 
+                enforce_start_year=False,
                 mounting_type="default",
+                ignore_status_check=True,
             )
             if ts is None:
                 return None
             return (i, np.asarray(ts.values, dtype=np.float64))
 
         farms = Parallel(n_jobs=self.n_jobs, backend="threading", verbose=0)(
-            delayed(compute_farm)(i) for i in tqdm(range(len(df_country)), desc=f"Estimating solar power for {country}", unit="farm")
+            delayed(compute_farm)(int(i)) for i in tqdm(rows_to_model, desc=f"Estimating solar power for {country}", unit="farm")
         )
 
         watts_2025 = np.zeros(T, dtype=np.float64)
@@ -448,18 +1022,27 @@ class PVCalculator:
             if r is None:
                 continue
             i, ts_w = r
-            
-            watts_2025 += ts_w
+
             if asbuilt_mask[i]:
-                watts_asbuilt += ts_w
-            
-            if return_farm_data:
-                farm_results.append((i, ts_w))
+                watts_asbuilt += ts_w * mult_asbuilt[i]
+            # The grid files hold the 2025 fleet, so only its rows go to farm_results.
+            if fleet_2025_mask[i]:
+                ts_2025 = ts_w * mult_2025[i] if mult_2025[i] != 1.0 else ts_w
+                watts_2025 += ts_2025
+                if return_farm_data:
+                    farm_results.append((i, ts_2025))
 
         mw_2025 = watts_2025 / 1_000_000.0
         mw_asbuilt = watts_asbuilt / 1_000_000.0
 
-        mw_asbuilt_agg = mw_asbuilt * capacity_scale
+        # Distributed PV: the 2025 series uses the December 2025 total (capacity_scale). The
+        # as-built series uses the month's distributed capacity where the country has one (a
+        # dated register table, Germany; or the official residual, pv_distributed), else grows
+        # with the utility fleet (distributed_fraction, asbuilt_pv_with_fraction). The factor
+        # below is computed from this as-built series.
+        fraction = distributed_fraction(self.df_main, self.df_distributed, country, ms.prod_year,
+                                        int(ms.month_number), capacity_scale)
+        mw_asbuilt_agg = asbuilt_pv_with_fraction(mw_asbuilt, mw_2025, capacity_scale, fraction)
         mw_2025_agg = mw_2025 * capacity_scale
 
         if use_fallback:
@@ -497,10 +1080,11 @@ class PVCalculator:
 
 class WindCalculator:
     def __init__(self):
-        df_main = _read_tracker_csv(config.WIND_TRACKER_CSV)
-        df_below = _read_tracker_csv(config.WIND_TRACKER_BELOW_CSV)
-        self.df = pd.concat([df_main, df_below], ignore_index=True)
+        self.df, self.df_excluded = load_wind_tracker()
         self.ref_startyear = int(pd.to_numeric(self.df["Start year"], errors="coerce").median())
+        self.fleet_qa = wind_fleet_qa(self.df, self.df_excluded)
+        for line in wind_fleet.summary_lines(self.fleet_qa):
+            print(line, flush=True)
 
     def open_weather(self, ms: MonthSpec) -> xr.Dataset:
         fn = config.CERRA_MULTI_LEVEL_DIR / ms.year / f"cerra_{ms.year}_multi_level_{ms.month_name}.nc"
@@ -543,17 +1127,20 @@ class WindCalculator:
         lat = df_country["Latitude"].to_numpy()
         lon = df_country["Longitude"].to_numpy()
         y_idx, x_idx = indexer.map_points(lat, lon)
-        
+
         df_country['y_idx'] = y_idx
         df_country['x_idx'] = x_idx
+        add_grid_cells(df_country, indexer, wind_fleet.in_fleet_2025(df_country))
 
-        start_year_f = pd.to_numeric(df_country["Start year"], errors="coerce").to_numpy(dtype=float)
-        asbuilt_mask = (
-            np.isfinite(start_year_f)
-            & (start_year_f >= 1800)
-            & (start_year_f <= ms.prod_year)
-        )
-        
+        start_year_f =pd.to_numeric(df_country["Start year"], errors="coerce").to_numpy(dtype=float)
+        # As-built: in operation in this month; the fixed 2025 fleet: in operation in December
+        # 2025 (wind_fleet). These masks decide which rows count, so estimate_wind_power's status
+        # check is skipped (ignore_status_check): a retired farm counts before its end. Countries
+        # without modelled wind (functions.WIND_COUNTRIES; Georgia) still get nothing.
+        modelled = bool(functions.operating_farms(country, "wind"))
+        asbuilt_mask = wind_fleet.in_operation(df_country, ms.prod_year, int(ms.month_number)) & modelled
+        fleet_2025_mask = wind_fleet.in_fleet_2025(df_country) & modelled
+
         ref = float(self.ref_startyear) if getattr(self, "ref_startyear", None) is not None else float(ms.prod_year)
         start_year_model = np.where(np.isfinite(start_year_f), np.floor(start_year_f), ref).astype(int)
 
@@ -562,6 +1149,8 @@ class WindCalculator:
         farm_results = []
 
         for i in tqdm(range(len(df_country)), desc=f"Estimating wind power for {country}", unit="farm"):
+            if not (fleet_2025_mask[i] or asbuilt_mask[i]):
+                continue
             row = df_country.iloc[i]
             ts_mw = functions.estimate_wind_power(
                 country=country,
@@ -583,16 +1172,18 @@ class WindCalculator:
                 verbose=False,
                 single_turb_curve=False,
                 enforce_start_year=False,
+                ignore_status_check=True,
             )
             if ts_mw is None:
                 continue
 
-            mw_2025 += ts_mw
             if asbuilt_mask[i]:
                 mw_asbuilt += ts_mw
-            
-            if return_farm_data:
-                farm_results.append((i, ts_mw))
+            # The grid files hold the 2025 fleet, so only its rows go to farm_results.
+            if fleet_2025_mask[i]:
+                mw_2025 += ts_mw
+                if return_farm_data:
+                    farm_results.append((i, ts_mw))
 
         shifted_index_wind = pd.to_datetime(xrds["valid_time"].values) - pd.Timedelta(hours=1)
         
@@ -824,6 +1415,11 @@ class MonthlyRunner:
                 flush=True,
             )
             self._population_warned_countries.add(country)
+        if df_country is not None and len(df_country):
+            df_country = df_country[pv_fleet_2025_mask(df_country, country)].copy()  # the fleet the residual belongs to
+            # effective 2025 capacity where the country was scaled after the TZ removal
+            mult = pv_regional_scaling.multiplier_2025(df_country, getattr(getattr(self, "pv", None), "pv_scaling", None))
+            df_country["Capacity (MW)"] = pd.to_numeric(df_country["Capacity (MW)"], errors="coerce") * mult
         return self._farm_capacity_cell_weights(df_country)
 
     def plotting_timeseries(
@@ -958,8 +1554,8 @@ class MonthlyRunner:
             pv_farm_only_area = np.zeros(T_pv, dtype=np.float64)
             if pv_farms:
                 for i, ts_watts in pv_farms:
-                    y = pv_df_country.iloc[i]["y_idx"]
-                    x = pv_df_country.iloc[i]["x_idx"]
+                    y = pv_df_country.iloc[i][GRID_Y]
+                    x = pv_df_country.iloc[i][GRID_X]
                     
                     ts_mw = ts_watts / 1_000_000.0
                     pv_farm_only_area += ts_mw
@@ -994,8 +1590,8 @@ class MonthlyRunner:
 
             if w_farms:
                 for i, ts_mw_unc in w_farms:
-                    y = w_df_country.iloc[i]["y_idx"]
-                    x = w_df_country.iloc[i]["x_idx"]
+                    y = w_df_country.iloc[i][GRID_Y]
+                    x = w_df_country.iloc[i][GRID_X]
                     
                     ts_mw = ts_mw_unc
                     bucket = _installation_bucket(w_df_country.iloc[i].get("Installation Type", ""))

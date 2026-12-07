@@ -104,12 +104,13 @@ CERFRES/
 │   ├── regenerate_distributed_grid.py     # Rewrites grid files without simulating
 │   ├── verify_release.py                  # Compares a new dataset with the previous one
 │   ├── rule1_checksums.py                 # Checksums of the protected grid variables
-│   ├── build_release_archives.py          # Builds the yearly zips
+│   ├── build_release_archives.py          # Builds the yearly zips; from 1.3.0 also copies the official capacity tables and their README (data/official_capacity_README.md)
 │   └── publish_zenodo.py                  # Creates a new Zenodo version
 ├── notebooks/
 │   ├── complementarity_analysis.ipynb     # Analysis of wind/solar complementarity across Europe
 │   └── validation.ipynb                   # Model validation against ENTSO-E actual generation
 ├── docs/
+│   ├── fleet_sources.md                   # From 1.3.0: farm-list sources per country, licences, scaling to official totals (e.g. Italy's CERFRES estimate wind rows) and their checks
 │   └── zenodo_description_v1.2.0.html     # Dataset description for the Zenodo record
 └── tests/                                 # Run with: python -m pytest tests
 ```

@@ -313,10 +313,12 @@ def get_correction_factor(calc_series, act_series):
 def estimate_power_final(country, lat, lon, capacity_mw, capacity_rating, status, tech_type, xrds,
                          y_idx, x_idx, Spatial_interpolation, min_irr, twilight_zenith_limit,
                          smoothing_window_hours=None, performance_ratio=0.85,
-                         start_year=None, prod_year=None, enforce_start_year=False, mounting_type='default'):
-    
-    # 0. Initial Status Checks
-    if status not in operating_farms(country, "solar"):
+                         start_year=None, prod_year=None, enforce_start_year=False, mounting_type='default',
+                         ignore_status_check=False):
+
+    # 0. Initial Status Checks. The pipeline decides which rows count from their dates
+    # (wind_fleet.in_operation) and skips this check; the status does not enter the model.
+    if not ignore_status_check and status not in operating_farms(country, "solar"):
         return None
     if enforce_start_year and isinstance(start_year, (int, float)) and start_year > prod_year:
         return None
@@ -557,59 +559,37 @@ def estimate_csp_power(lat, lon, capacity_mw, status, ssrd, ws, temp, al, dni_re
         print(f"Could not process CSP farm at ({lat}, {lon}). Error: {e}")
         return None
     
+# Countries whose wind tracker rows are modelled. Georgia is in weather_energy_monthly's country
+# list but has never had wind modelled; it stays out so that the GE series do not change.
+WIND_COUNTRIES = frozenset({
+    "Sweden", "Norway", "Finland", "Denmark", "Netherlands", "Germany", "United Kingdom",
+    "Belgium", "France", "Austria", "Switzerland", "Italy", "Spain", "Portugal", "Greece",
+    "Ireland", "Croatia", "Slovenia", "Czech Republic", "Slovakia", "Serbia", "Moldova",
+    "Romania", "Bulgaria", "Hungary", "Poland", "Lithuania", "Latvia", "Estonia", "Luxembourg",
+    "Bosnia and Herzegovina", "Cyprus", "Montenegro", "North Macedonia", "Kosovo", "Ukraine",
+    "Albania", "Åland Islands",
+})
+
+
 def operating_farms(country, power_type):
     """
-    Returns a list of statuses that indicate a farm is operational.
+    Returns the tracker statuses that count as operating for a country.
+
+    Wind: exactly "operating" for every modelled country (WIND_COUNTRIES), and nothing for other
+    countries. Until v1.2.0 some countries also accepted construction, pre-construction or shelved
+    rows; see wind_fleet.V120_EXTRA_WIND_STATUSES. The 2025 wind fleet also needs a start year
+    (wind_fleet.fleet_2025_reason).
 
     Args:
-        country (str): The country code (e.g., 'US', 'CA').
+        country (str): The tracker's Country/Area name (e.g. 'Norway').
+        power_type (str): 'wind' or 'solar'.
 
     Returns:
         list: A list of operational statuses.
     """
 
     if power_type == 'wind':
-        operating_dict = {
-            "Sweden":["operating", 'construction'],
-            "Norway": ["operating"],
-            "Finland": ["operating"],
-            "Denmark": ['operating'],
-            "Netherlands": ["operating"],
-            "Germany": ["operating", "shelved", "shelved - inferred 2 y"],
-            "United Kingdom": ["operating"],
-            "Belgium": ["operating"],
-            "France": ["operating"],
-            "Austria": ["operating", "construction", "pre-construction", "shelved", "shelved - inferred 2 y"],
-            "Switzerland": ["operating"],
-            "Italy": ["operating"],
-            "Spain": ["operating"],
-            "Portugal": ["operating"],
-            "Greece": ["operating"],
-            "Ireland": ["operating"],
-            "Croatia": ["operating", "shelved", "shelved - inferred 2 y"],
-            "Slovenia": ["operating"],
-            "Czech Republic": ["operating"],
-            "Slovakia": ["operating"],
-            "Serbia": ["operating"],
-            "Slovenia": ["operating"],
-            "Moldova": ["operating"],
-            "Romania": ["operating"],
-            "Bulgaria": ["operating"],
-            "Hungary": ["operating"],
-            "Poland": ["operating"],
-            "Lithuania": ["operating"],
-            "Latvia": ["operating"],
-            "Estonia": ["operating"],
-            "Luxembourg": ["operating", "construction", "pre-construction", "shelved", "shelved - inferred 2 y"],
-            "Bosnia and Herzegovina": ["operating"],
-            "Cyprus": ["operating", "construction"],
-            "Montenegro": ["operating"],
-            "North Macedonia": ["operating"],
-            "Kosovo": ["operating"],
-            "Ukraine": ["operating"],
-            "Albania": ["operating"],
-            "Åland Islands": ["operating"]
-        }
+        return ["operating"] if country in WIND_COUNTRIES else []
     elif power_type == 'solar':
         operating_dict = {
             "Sweden": ["operating"],
@@ -712,8 +692,12 @@ def process_data(data_array):
 
 def get_bidding_zone_mapping(zone):
     """
-    Returns a list of regions for a given bidding zone.
-    Used for filtering wind farms in countries with multiple bidding zones.
+    Returns a list of place names for a given bidding zone.
+
+    For NO1-NO5, SE1-SE4 and (step 8) DK1-DK2 this is a fallback only: zones are assigned from
+    coordinates (bidding_zones.assign_zones), and these names are used for tracker rows without
+    valid coordinates. Zone borders do not follow counties, so names alone misplace farms (every
+    Vestland wind farm would go to NO5).
     """
     zone_dict = {
         'NO1': [ 'Viken', 'Innland', 'Innlandet', 'Oslo', 'Vestfold', 'Østfold', 'Akershus', 'Buskerud', 'Hedmark', 'Oppland'],

@@ -26,6 +26,7 @@ import config
 import factor_history
 import functions
 import weather_energy_monthly as wem
+import wind_fleet
 
 YEARS = range(1995, 2026)
 
@@ -111,24 +112,58 @@ def run_scan(args: argparse.Namespace) -> None:
     print(f"Wrote {len(table)} rows to {args.out}", flush=True)
 
 
+def pv_area_capacity(pv_main: pd.DataFrame, pv_distributed: pd.DataFrame, country: str, area: str,
+                     years=YEARS, months=(12,), ac_equivalent: bool = False) -> pd.DataFrame:
+    """Modelled as-built PV capacity of one area per year and month (as the simulation): utility in
+    operation (wind_fleet.in_operation) times its TZ-scaling multiplier, and the distributed part
+    as the as-built series models it (wem.distributed_fraction: the month's distributed MW where
+    the country has a dated table or the official residual, else utility x (scale - 1)).
+    ac_equivalent: MWp/dc rows at MWp / 1.25 (the measure the power model produces energy from);
+    the official residual's distributed MW are MWac-equivalent in either case, a dated table's
+    distributed MW follow the utility's convention (raw MWp for MaStR)."""
+    fleet, scale = wem.select_pv_fleet(pv_main, pv_distributed, country, area)
+    out = []
+    if not len(fleet):
+        return pd.DataFrame([{"Year": y, "Month": m, "utility_mw": 0.0, "distributed_mw": 0.0, "total_mw": 0.0}
+                             for y in years for m in months])
+    scaling = wem.pv_regional_scaling.get_scaling(pv_main)
+    cap = pd.to_numeric(fleet["Capacity (MW)"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+    cap_ac = cap * wem.pv_regional_scaling.rating_factor(fleet["Capacity Rating"], wem.pv_regional_scaling.MWAC)
+    in25 = wem.pv_fleet_2025_mask(fleet, country)
+    m25 = wem.pv_regional_scaling.multiplier_2025(fleet, scaling)
+    u25 = float(((cap_ac if ac_equivalent else cap) * m25)[in25].sum())
+    u25_ac = float((cap_ac * m25)[in25].sum())
+    residual = wem.distributed_model(pv_main, pv_distributed).residuals.get(country) is not None
+    statuses = wem.pv_statuses(country)
+    for year in years:
+        for month in months:
+            on = wind_fleet.in_operation(fleet, year, month, statuses)
+            mult = wem.pv_regional_scaling.multiplier(fleet, year, month, scaling)
+            util = float(((cap_ac if ac_equivalent else cap) * mult)[on].sum())
+            frac = wem.distributed_fraction(pv_main, pv_distributed, country, year, month, scale)
+            if frac is None:
+                dist = util * (scale - 1.0)
+            else:
+                dist = (u25_ac if residual else u25) * frac
+            out.append({"Year": year, "Month": month, "utility_mw": util, "distributed_mw": dist,
+                        "total_mw": util + dist})
+    return pd.DataFrame(out)
+
+
 def asbuilt_capacity_table() -> pd.DataFrame:
     """Modelled as-built capacity per area, technology and year, including distributed PV."""
-    pv_main = wem._read_tracker_csv(config.SOLAR_TRACKER_CSV)
-    pv_distributed = wem._read_tracker_csv(config.SOLAR_TRACKER_DISTRIBUTED_CSV)
-    wind_all = pd.concat(
-        [wem._read_tracker_csv(config.WIND_TRACKER_CSV), wem._read_tracker_csv(config.WIND_TRACKER_BELOW_CSV)],
-        ignore_index=True,
-    )
+    pv_main = wem.load_pv_tracker(verbose=False)
+    pv_distributed = wem.load_distributed_pv_tracker(verbose=False)
+    wind_all, _ = wem.load_wind_tracker(verbose=False)
     rows = []
     for country, area in zip(wem.countries_tracker, wem.countries_codes):
-        fleet, scale = wem.select_pv_fleet(pv_main, pv_distributed, country, area)
-        pv_cap = pd.to_numeric(fleet.get("Capacity (MW)", pd.Series(dtype=float)), errors="coerce").fillna(0.0)
-        pv_start = pd.to_numeric(fleet.get("Start year", pd.Series(dtype=float)), errors="coerce")
+        # As-built fleet of December of each year (wind_fleet.in_operation), as the simulation;
+        # utility + distributed as the as-built series models it (pv_area_capacity).
+        pv_year = pv_area_capacity(pv_main, pv_distributed, country, area).set_index("Year")["total_mw"]
 
         wind = wem._filter_to_area(wind_all[wind_all["Country/Area"] == country].copy(), area, wem.LOCATION_COLS_WIND)
-        wind = wind[wind["Status"].isin(set(functions.operating_farms(country, "wind")))]
         wind_cap = pd.to_numeric(wind["Capacity (MW)"], errors="coerce").fillna(0.0)
-        wind_start = pd.to_numeric(wind["Start year"], errors="coerce")
+        wind_modelled = bool(functions.operating_farms(country, "wind"))
 
         for year in YEARS:
             rows.append(
@@ -136,15 +171,16 @@ def asbuilt_capacity_table() -> pd.DataFrame:
                     "Area": area,
                     "Technology": "PV",
                     "Year": year,
-                    "asbuilt_capacity_mw": float(pv_cap[pv_start <= year].sum() * scale),
+                    "asbuilt_capacity_mw": float(pv_year.get(year, 0.0)),
                 }
             )
+            wind_on = wind_fleet.in_operation(wind, year, 12) & wind_modelled
             rows.append(
                 {
                     "Area": area,
                     "Technology": "Wind",
                     "Year": year,
-                    "asbuilt_capacity_mw": float(wind_cap[(wind_start >= 1800) & (wind_start <= year)].sum()),
+                    "asbuilt_capacity_mw": float(wind_cap[wind_on].sum()),
                 }
             )
     return pd.DataFrame(rows)
@@ -277,8 +313,20 @@ def main() -> None:
     annual.add_argument("--out", type=Path, required=True)
     annual.set_defaults(func=run_annual)
 
+    capacity = sub.add_parser("capacity", help="as-built capacity per area, technology and year only (no weather, "
+                                               "no ENTSO-E): asbuilt_capacity_table")
+    capacity.add_argument("--out", type=Path, required=True)
+    capacity.set_defaults(func=run_capacity)
+
     args = parser.parse_args()
     args.func(args)
+
+
+def run_capacity(args: argparse.Namespace) -> None:
+    table = asbuilt_capacity_table()
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_csv(args.out, index=False, lineterminator="\n")
+    print(f"Wrote {len(table)} rows to {args.out}", flush=True)
 
 
 if __name__ == "__main__":

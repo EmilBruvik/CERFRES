@@ -4,6 +4,16 @@ data/processed/
 *.nc
 *.grib
 *.csv
+!data/wind_fleet_exclusions.csv
+!data/wind_fleet_corrections.csv
+!data/official_wind_capacity.csv
+!data/official_pv_capacity.csv
+!data/pv_regional_targets.csv
+!data/wind_fleet_additions.csv
+# full official capacity tables (rows with Redistributable = no): never in git (step 9);
+# they live outside the repository (config.OFFICIAL_CAPACITY_FULL_DIR); keep this after the "!" lines
+*_full.csv
+**/official_capacity/tables/
 
 #HPC artifacts
 slurm-*.out
