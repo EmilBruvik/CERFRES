@@ -1078,6 +1078,29 @@ class PVCalculator:
         return functions.get_correction_factor(calc.loc[common], actual_mw.loc[common])
 
 
+def drop_zero_rows_without_coordinates(df_country: pd.DataFrame, area_code: str) -> pd.DataFrame:
+    """The area's wind rows without rows of 0 MW that have no finite coordinates (they add no power,
+    and the grid indexer cannot place them; step 10: Géorisques' "PYLONE TELECOM", 0 MW, France).
+    Raises ValueError if a row without coordinates has capacity: that is a fleet error to fix."""
+    lat = pd.to_numeric(df_country["Latitude"], errors="coerce").to_numpy(dtype=float)
+    lon = pd.to_numeric(df_country["Longitude"], errors="coerce").to_numpy(dtype=float)
+    missing = ~(np.isfinite(lat) & np.isfinite(lon))
+    if not missing.any():
+        return df_country
+    cap = pd.to_numeric(df_country["Capacity (MW)"], errors="coerce").to_numpy(dtype=float)[missing]
+    names = df_country.loc[missing, "Project Name"].astype(str).tolist() if "Project Name" in df_country else []
+    if not np.all(cap == 0.0):
+        raise ValueError(f"Wind {area_code}: {int(missing.sum())} rows without coordinates hold "
+                         f"{np.nansum(cap):.1f} MW (or an unreadable capacity): {names[:5]}")
+    print(f"Wind {area_code}: {int(missing.sum())} rows of 0 MW without coordinates left out: {names[:5]}", flush=True)
+    return df_country[~missing].copy()
+
+
+#data variables of the CERRA multi-level files that the wind model reads (functions.estimate_wind_power:
+#ws at the heightAboveGround levels); the coordinates come with them
+WIND_WEATHER_VARIABLES = ("ws",)
+
+
 class WindCalculator:
     def __init__(self):
         self.df, self.df_excluded = load_wind_tracker()
@@ -1087,9 +1110,12 @@ class WindCalculator:
             print(line, flush=True)
 
     def open_weather(self, ms: MonthSpec) -> xr.Dataset:
+        """The month's multi-level weather, with only the variables the wind model reads
+        (WIND_WEATHER_VARIABLES) loaded. From 2018 the files also hold t and wdir, which nothing
+        reads; loading them tripled the memory of a month (step 10)."""
         fn = config.CERRA_MULTI_LEVEL_DIR / ms.year / f"cerra_{ms.year}_multi_level_{ms.month_name}.nc"
-        ds = xr.open_dataset(fn, engine="h5netcdf")
-        ds.load()
+        with xr.open_dataset(fn, engine="h5netcdf") as full:
+            ds = full[list(WIND_WEATHER_VARIABLES)].load()
         return ds
 
     def country_timeseries(
@@ -1113,6 +1139,7 @@ class WindCalculator:
              return (*empty_ret, pd.DataFrame(), []) if return_farm_data else empty_ret
 
         df_country = _filter_to_area(df_country, area_code, LOCATION_COLS_WIND)
+        df_country = drop_zero_rows_without_coordinates(df_country, area_code)
 
         if len(df_country) == 0:
              return (*empty_ret, pd.DataFrame(), []) if return_farm_data else empty_ret
@@ -1215,11 +1242,14 @@ class MonthlyRunner:
         out_dir_factors: Path,
         n_jobs_pv: int = 8,
         factor_set_dir: Path | None = None,
+        figures_dir: Path | None = None,
     ):
         self.out_dir_aggregated = out_dir_aggregated
         self.out_dir_farms = out_dir_farms
         self.out_dir_factors = out_dir_factors
         self.factor_set_dir = factor_set_dir
+        #comparison plots: {figures_dir}/{pv,wind}_power_comparison/new_data/{year}/{mm}/
+        self.figures_dir = Path(config.FIGURES_DIR if figures_dir is None else figures_dir)
         self._factor_history: factor_history.FactorHistory | None = None
 
         self.out_dir_aggregated.mkdir(parents=True, exist_ok=True)
@@ -1355,8 +1385,11 @@ class MonthlyRunner:
 
     @staticmethod
     def _write_atomic(ds: xr.Dataset, out_path: Path):
-        """Write NetCDF with atomic write and COMPRESSION."""
-        
+        """Write NetCDF with atomic write and COMPRESSION.
+
+        The temporary file is .tmp_{out_path's stem}_*.nc ("{mm}_{year}_..."), so a restart can
+        remove the temporaries of one month (scripts/run_pipeline.py) without touching another's."""
+
         comp = dict(zlib=True, complevel=4)
         encoding = {var: comp for var in ds.data_vars}
 
@@ -1364,7 +1397,7 @@ class MonthlyRunner:
             mode="wb",
             delete=False,
             dir=out_path.parent,
-            prefix=".tmp_",
+            prefix=f".tmp_{out_path.stem}_",
             suffix=".nc",
         ) as tmp:
             tmp_path = Path(tmp.name)
@@ -1441,7 +1474,7 @@ class MonthlyRunner:
         solar_actual = self.actual_loader.solar_series_mw(actual_file, area_code)
         pv_model_series, solar_actual_series = self._align_series(pv_model, pv_time, solar_actual)
 
-        pv_dir = config.FIGURES_DIR / "pv_power_comparison" / "new_data" / ms.year / ms.month_number
+        pv_dir = self.figures_dir / "pv_power_comparison" / "new_data" / ms.year / ms.month_number
         pv_dir.mkdir(parents=True, exist_ok=True)
 
         fig, ax = plt.subplots(figsize=(12, 5))
@@ -1467,7 +1500,7 @@ class MonthlyRunner:
         wind_actual = self.actual_loader.wind_series_mw(actual_file, area_code)
         wind_model_series, wind_actual_series = self._align_series(wind_model, wind_time, wind_actual)
 
-        wind_dir = config.FIGURES_DIR / "wind_power_comparison" / "new_data" / ms.year / ms.month_number
+        wind_dir = self.figures_dir / "wind_power_comparison" / "new_data" / ms.year / ms.month_number
         wind_dir.mkdir(parents=True, exist_ok=True)
 
         fig, ax = plt.subplots(figsize=(16, 7))
@@ -1718,6 +1751,11 @@ def main():
         default=str(config.FACTOR_SET_DIR),
         help="Complete factor set read for fallback months: {factor-set}/{year}/{mm}_{year}_pv_wind_country_factors.csv",
     )
+    p.add_argument(
+        "--figures-dir",
+        default=str(config.FIGURES_DIR),
+        help="Root of the comparison plots: {figures-dir}/{pv,wind}_power_comparison/new_data/{year}/{mm}/",
+    )
 
     args = p.parse_args()
 
@@ -1732,6 +1770,7 @@ def main():
         out_dir_factors=Path(args.out_dir_factors) / args.year,
         n_jobs_pv=args.n_jobs_pv,
         factor_set_dir=Path(args.factor_set),
+        figures_dir=Path(args.figures_dir),
     )
     runner.run_month(MonthSpec(year=args.year, month_number=month_number, month_name=month_name))
 

@@ -86,6 +86,59 @@ done
 | `--out-dir-farm` | `config.OUTPUT_DIR_FARM` | Output directory for gridded spatial results |
 | `--out-dir-factors` | `config.FACTOR_OUTPUT_DIR` | Output directory for correction factors |
 | `--factor-set` | `config.FACTOR_SET_DIR` | Complete factor set read for fallback months (before 2015, UK after May 2021). The run stops with an error if it is incomplete. |
+| `--figures-dir` | `config.FIGURES_DIR` | Root of the comparison plots (`{figures-dir}/{pv,wind}_power_comparison/new_data/{year}/{mm}/`) |
+
+The defaults write into `config.OUTPUT_ROOT`, the published v1.2 output, and a month's existing files are deleted before they are written again. For a new dataset use the driver below, which never writes there.
+
+### Production run (1.3.0): `scripts/run_pipeline.py`
+
+The driver runs `weather_energy_monthly.py` month by month into a new output root and can be stopped and started again at any time.
+
+```bash
+cd /Data/gfi/vindenergi/nab015/CERFRES_v1.2_work
+ROOT=/Data/gfi/vindenergi/nab015/highres-renewable-dataset/uncalibrated-v1.3
+mkdir -p $ROOT/logs/pipeline
+setsid nohup /Data/gfi/vindenergi/nab015/CERFRES_v1.2_env/bin/python scripts/run_pipeline.py \
+  --output-root $ROOT > $ROOT/logs/pipeline/driver_$(hostname -s).out 2>&1 < /dev/null &
+```
+
+By default it runs 2025 down to 1995 (January to December within a year), so the observed period 2015–2025 comes first, with `--n-jobs-pv 2`, two threads per month (`OMP_NUM_THREADS` and the like), `nice 10` and the v1.2 factor set, which it only reads, for the fallback months.
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--output-root` | *(required)* | New output folder. `uncalibrated-v1.2`, the older `uncalibrated`, anything inside them and the dataset folder itself are refused. |
+| `--years`, `--months` | `2025-1995`, `1-12` | Lists or ranges, run in the order given, e.g. `--years 2018,2017 --months 1-3` |
+| `--factor-set` | `config.FACTOR_SET_DIR` (v1.2) | Complete factor set read for fallback months |
+| `--n-jobs-pv` | `2` | PV jobs on a month's first attempt; retries after running out of memory use 1 |
+| `--max-retries` | `3` | Retries of a month after running out of memory |
+| `--min-free-gb` | `70` | Free memory (GiB) this account needs on the node before a month starts |
+| `--mem-cap-gb` | the user slice's limit (120) | Per-user memory cap of the node |
+| `--retry-wait-min`, `--max-wait-min` | `5`, `60` | Wait before a retry, doubled per retry, at most 60 minutes |
+| `--max-consecutive-errors` | `2` | Stop after this many non-memory failures in a row |
+| `--stale-lock-minutes` | `15` | A lock of another node without a heartbeat for this long is taken over |
+| `--dry-run` | | List the months still to run and their commands |
+
+Layout under the output root: `country-aggregated-production/{year}/`, `per-farm-production/{year}/`, `correction_factors_run/{year}/` (the factors as the run computes them), `figures/` and `logs/pipeline/`.
+
+- **Resume.** A month is done when its gridded file `per-farm-production/{year}/{mm}_{year}_pv_wind_grid.nc` exists; it is written last and renamed into place, so it is never half written. Done months are skipped, so the same command resumes where the run stopped. Before a month runs, its leftover temporary files (`.tmp_{mm}_{year}_*.nc`) are removed.
+- **Running out of memory.** A month killed by signal 9 (exit 137, the kernel's cgroup OOM killer; the kill is also looked up in `dmesg`), or whose log shows `MemoryError`, "Unable to allocate" or "Cannot allocate memory", is retried with `--n-jobs-pv 1` after a growing wait, once this account has `--min-free-gb` free on the node (the smaller of `MemAvailable` and the cap minus the account's total RSS). After `--max-retries` it is recorded as failed and the run goes on. A month process killed by hand with `kill -9` also counts as out of memory.
+- **Other failures** are recorded and the run goes on, but it stops after two in a row (an ok month resets the count), which points to a bug rather than memory.
+- **At the end** the driver tries the failed months once more, then prints a summary: months done, months not done with their cause and log, and where the logs are. Exit code 0: every month done; 1: months failed or still running on another node; 2: stopped after consecutive failures; 3: refused arguments; 4: stopped.
+- **Logs** in `logs/pipeline/`: `{year}_{mm}.log` per month (every attempt, with the command and `/usr/bin/time -v`), `status.tsv` (one row per attempt: year, month, attempt, exit code, cause, runtime, peak RSS, node, PV jobs, start, free memory at the start, detail, log), and `driver_<host>.out` from the launch line.
+- **Memory and time.** A month takes about 1.3–1.7 h and peaks at about 47 GiB (2017-01 and 2018-01: 103 min, 46.6 GiB, `--n-jobs-pv 2`), so 1995–2025 (372 months) takes about 20–26 days on one node and 10–13 days on two. The per-user cap is about 120 GiB per node, shared with the account's other jobs: one driver per node is the safe setting; a second driver on the same node fits (two months use about 93 GiB) only when nothing else of the account runs there.
+- **Two nodes.** Start the same command on cyclone1 and cyclone2 with the same output root. A month is claimed with a lock directory (`logs/pipeline/locks/{year}_{mm}.lock`, created atomically with `mkdir`), so no month runs twice; the other driver goes on to the next month. A lock is taken over when its owner is dead: on the same node when neither the driver's PID nor its month process runs any more, on another node when it has given no heartbeat (every minute) for `--stale-lock-minutes`.
+
+Watch and stop:
+
+```bash
+tail -f $ROOT/logs/pipeline/driver_*.out                    # progress
+column -t -s $'\t' $ROOT/logs/pipeline/status.tsv | tail     # attempts
+touch $ROOT/logs/pipeline/STOP                               # stop after the current month (all nodes)
+touch $ROOT/logs/pipeline/STOP.$(hostname -s)                # ... on this node only
+pkill -TERM -f "run_pipeline.py --output-root $ROOT"         # stop now; the current month is rerun next time
+```
+
+Remove the `STOP` file before starting again (the driver refuses to start while it exists). After the run, make the published factor set from the run's factors: `scripts/build_factor_qa.py scan --series-root $ROOT/country-aggregated-production --out <scan.csv>`, then `scripts/regenerate_factors.py --source $ROOT/correction_factors_run --source-layout release --previous <v1.2 correction_factors> --scan <scan.csv> --out $ROOT/correction_factors --changes <changes.csv>`.
 
 ## Project Structure
 
@@ -98,6 +151,7 @@ CERFRES/
 ├── CHANGELOG.md                           # Changes and known issues per release
 ├── scripts/
 │   ├── weather_energy_monthly.py          # Main script: runs the model for one month
+│   ├── run_pipeline.py                    # From 1.3.0: restartable run over many months (resume, out-of-memory retries, two nodes)
 │   ├── validate_offshore_wind_output.py   # Validates offshore wind output files
 │   ├── build_factor_qa.py                 # QA tables of the factors, from series and ENTSO-E files
 │   ├── regenerate_factors.py              # Rewrites factor files without simulating

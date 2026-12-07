@@ -874,6 +874,23 @@ def test_country_timeseries_uses_fleet_rule(monkeypatch):
     )
     assert not mw_as.any() and not mw_25.any() and farms == []
 
+    # Step 10: a 0 MW row without coordinates (Géorisques' "PYLONE TELECOM") is left out and changes
+    # nothing; one with capacity stops the run.
+    nowhere = _table([("Germany", "pylon", "--", 0.0, "operating", 2020, np.nan, "G30")]).assign(
+        **{"Latitude": np.nan, "Longitude": np.nan, "Installation Type": "Onshore"})
+    calc.df = pd.concat([df, nowhere], ignore_index=True)
+    ms = wem.MonthSpec("2025", "01", "jan")
+    mw_as, mw_25, _, kept, farms = calc.country_timeseries(
+        ms, xrds, Indexer(), Loader(), None, "Germany", "Germany (DE)",
+        return_farm_data=True, fallback_factor=1.0, force_factor=True,
+    )
+    assert mw_25 == pytest.approx(np.full(T, 17.0 + 18.0)) and mw_as == pytest.approx(np.full(T, 17.0 + 18.0))
+    assert "G30" not in set(kept["GEM phase ID"])
+    calc.df = pd.concat([df, nowhere.assign(**{"Capacity (MW)": 5.0})], ignore_index=True)
+    with pytest.raises(ValueError, match="without coordinates hold 5.0 MW"):
+        calc.country_timeseries(ms, xrds, Indexer(), Loader(), None, "Germany", "Germany (DE)",
+                                return_farm_data=True, fallback_factor=1.0, force_factor=True)
+
 
 # ------------------------------------------------------------------- operating period (in_operation)
 
