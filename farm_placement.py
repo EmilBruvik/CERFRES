@@ -1,8 +1,14 @@
 """Where estimated capacity goes (step 6b): undated real farms first, a cap per farm, then grid points.
 
 Shared by wind_regional_scaling.py and pv_regional_scaling.py. Configured per country and technology
-(config.WIND_PLACEMENT, config.PV_PLACEMENT; Italy only for now); a country that is not listed keeps
-the step-6 placement. pandas and numpy only.
+(config.WIND_PLACEMENT: every country with wind regional scaling, cap 2; config.PV_PLACEMENT: Italy
+by name and, through the "*" entry (ALL, step 11), every other country whose PV is scaled after the
+TZ drop, cap 3); a country that is not covered keeps the step-6 placement. pandas and numpy only.
+
+Step 11: PV's like-for-like and official-shape paths and the regional path of Spain and the
+Netherlands multiplied their remaining farms by up to 387 (Estonia; Croatia 151). They now give only
+the capacity per region and month, which is placed as below (pv_regional_scaling, step 5); every
+total stays that of the path.
 
 Why: step 6 added a region's missing capacity at its dated farms only, in proportion to their
 capacity. Real farms without a start date stayed out of every fleet (Italy: 82 wind rows, 2 195 MW;
@@ -53,6 +59,7 @@ import pandas as pd
 IMPUTED_COL = "Start year imputed (CERFRES)"
 IMPUTED_NOTE = "start year imputed (CERFRES)"
 GRID_PREFIX = "grid:"
+ALL = "*"   # config.PV_PLACEMENT: the entry of every scaled country without its own (step 11)
 KNOWN_KEYS = {"impute_undated", "max_scale", "grid_deg", "sigma_km"}
 GOLDEN = (np.sqrt(5.0) - 1.0) / 2.0
 EPS = 1e-6
@@ -71,6 +78,13 @@ class PlacementSpec:
     @property
     def cap_ratio(self) -> float:
         return self.max_scale - 1.0
+
+
+def entry_for(placement: Mapping | None, country: str) -> Mapping | None:
+    """The placement entry of country: its own, else the ALL ("*") entry, else None."""
+    if not placement:
+        return None
+    return placement.get(country, placement.get(ALL))
 
 
 def spec_from_config(country: str, entry: Mapping | None, what: str = "placement") -> PlacementSpec | None:

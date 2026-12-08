@@ -121,16 +121,23 @@ WIND_SOURCE_PREFERENCE: dict[str, list[str]] = {
 #the overflow (cells inside the region; WorldPop), "sigma_km": the wind farm-density kernel}. Overflow
 #beyond every farm's cap goes to grid points of the region: wind weighted by the density of its farms
 #(uniform without farms), PV by population. National and regional totals are those of the scaling.
-#WIND_PLACEMENT applies to countries in WIND_REGIONAL_SCALING; PV_PLACEMENT to countries scaled
-#regionally after the TZ drop (pv_regional_scaling, national targets shared by region or regional
-#targets). A country not listed keeps step 6's placement; {} switches 6b off.
+#WIND_PLACEMENT applies to countries in WIND_REGIONAL_SCALING; PV_PLACEMENT to countries scaled after
+#the TZ drop (pv_regional_scaling). A country listed by name with regional targets (Italy) places its
+#targets directly; the "*" entry (farm_placement.ALL, step 11) covers every other scaled country:
+#the capacity its own scaling path gives (regional, like for like, official shape), region by region
+#and month by month, is re-placed the same way, so its totals are unchanged. A country not covered
+#keeps step 6's placement; {} switches 6b off.
 #Italy's utility PV cap is 3 (step 6c, Emil, 6 December 2026): every region's target is about 2.9 x
 #GEM's utility fleet, so a cap of 2 put 31 % of the 2025 utility PV on population-weighted grid points.
 #Step 7: every scaled wind country places on real farms with the cap 2 (Italy's); a country scaled
 #to national targets spreads its overflow over the country's cells (wind_regional_scaling.
 #national_or_region_cells), weighted by its farm density.
+#Step 11: the like-for-like and official-shape countries multiplied their few remaining farms up to
+#387 times (Estonia; Croatia 151, Hungary 145, the Netherlands 103 and Spain 35 on the regional path),
+#so every scaled PV country now uses the cap 3 (Italy's) and population-weighted grid points.
 WIND_PLACEMENT: dict[str, dict] = {c: {"impute_undated": True, "max_scale": 2.0} for c in WIND_REGIONAL_SCALING}
-PV_PLACEMENT: dict[str, dict] = {"Italy": {"impute_undated": True, "max_scale": 3.0}}
+PV_PLACEMENT: dict[str, dict] = {"Italy": {"impute_undated": True, "max_scale": 3.0},
+                                 "*": {"impute_undated": True, "max_scale": 3.0}}
 
 #GEM solar rows with a TransitionZero ID ("TZ: ..." in Other IDs (unit/phase)) are CC BY-NC 4.0.
 #True drops them in every country and restores the capacity by scaling the remaining rows to

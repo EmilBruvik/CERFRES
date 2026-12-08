@@ -402,6 +402,205 @@ def test_target_file_labels_ree_estimates():
     assert len(nl) and nl["Source"].str.startswith("CBS ").all() and not nl["Source"].str.contains("REE").any()
 
 
+# ------------------------------------------------------------------------------------ step 11: placement
+
+ALL = {"*": {"impute_undated": True, "max_scale": 3.0}}
+
+
+def totals(df: pd.DataFrame, country: str) -> pd.Series:
+    """MWac-eq per month (as built, rows with coordinates, carriers included) and in the PV 2025
+    fleet ("2025 fleet"): what the power model is given."""
+    p = df[df["Country/Area"] == country]
+    s = prs.get_scaling(df)
+    xy = prs._has_xy(p)
+    cap = prs.capacity(p) * prs.rating_factor(p["Capacity Rating"], prs.MWAC) * xy
+    act = prs.active_matrix(p, OPERATING) & xy[None, :]
+    idx = s._index(p)
+    F = np.ones((prs.N_MONTHS, len(p)))
+    F[:, idx >= 0] = s.factors[idx[idx >= 0]].T
+    out = pd.Series((act * F) @ cap, index=prs.MONTHS.astype(str))
+    out["2025 fleet"] = float((cap * s.multiplier_2025(p))[wind_fleet.in_pv_fleet_2025(p, OPERATING) & xy].sum())
+    return out
+
+
+def assert_same_totals(a: pd.DataFrame, b: pd.DataFrame, country: str):
+    ta, tb = totals(a, country), totals(b, country)
+    assert tb.max() > 0
+    np.testing.assert_allclose(ta.to_numpy(), tb.to_numpy(), rtol=1e-6, atol=1e-9 * tb.max())
+
+
+def real_rows(df: pd.DataFrame, country: str) -> pd.DataFrame:
+    p = df[df["Country/Area"] == country]
+    return p[~p["GEM phase ID"].astype(str).str.startswith(prs.CARRIER_PREFIX)]
+
+
+def grid_rows(df: pd.DataFrame, country: str) -> pd.DataFrame:
+    p = df[df["Country/Area"] == country]
+    return p[p["GEM phase ID"].astype(str).str.startswith(prs.CARRIER_PREFIX + "grid:")]
+
+
+def hr_fleet(undated: bool = False) -> pd.DataFrame:
+    """A like-for-like country with m = 150: 1 MW of remaining farms against 149 MW of TZ rows."""
+    rows = [
+        {"Country/Area": "Croatia", "Capacity (MW)": 0.6, "Start year": 2015, "Latitude": 45.8, "Longitude": 16.0},
+        {"Country/Area": "Croatia", "Capacity (MW)": 0.4 * prs.DC_AC_RATIO, "Start year": 2019,
+         "Capacity Rating": "MWp/dc", "Latitude": 43.5, "Longitude": 16.4},
+        {"Country/Area": "Croatia", "Capacity (MW)": 149.0, "Start year": 2016, "Latitude": 45.0, "Longitude": 15.0,
+         "Other IDs (unit/phase)": "TZ: 5"},
+    ]
+    if undated:
+        rows.append({"Country/Area": "Croatia", "Capacity (MW)": 0.5, "Start year": np.nan, "Latitude": 45.3,
+                     "Longitude": 14.4})
+    return gem_rows(rows)
+
+
+HR_CELLS = {"Croatia": pd.DataFrame({"cell": ["zg", "st", "ri"], "Latitude": [45.81, 43.51, 45.33],
+                                     "Longitude": [15.98, 16.44, 14.44], "population": [6.0, 3.0, 1.0]})}
+
+
+def apply_hr(fleet=None, placement=ALL, cells=HR_CELLS, **kw) -> pd.DataFrame:
+    return prs.apply(hr_fleet() if fleet is None else fleet, EMPTY_TARGETS, lambda c: OPERATING, verbose=False,
+                     placement=placement, cells=cells, **kw)
+
+
+def test_like_for_like_m_150_no_real_farm_above_the_cap():
+    before, after = apply_hr(placement={}), apply_hr()
+    rec = prs.get_scaling(after).countries.set_index("Country").loc["Croatia"]
+    assert rec["m"] == pytest.approx(150.0) and rec["Timing"] == prs.REMAINING
+    assert rec["Largest multiplier before placement"] == pytest.approx(150.0)
+    assert rec["Placement"].startswith("step 11")
+    # before: the two farms carry 150 times their capacity; after: at most 3
+    assert not prs.farm_check(before, "Croatia", OPERATING, 3.0)["Within cap"].all()
+    chk = prs.farm_check(after, "Croatia", OPERATING, 3.0)
+    assert len(chk) == 2 and chk["Within cap"].all()
+    assert chk["Multiplier 2025 fleet"].max() == pytest.approx(3.0)
+    # the excess on the grid points, population-weighted (6 : 3 : 1), flagged as carriers
+    g = grid_rows(after, "Croatia")
+    assert len(g) == 3 and g["Source"].eq(prs.GRID_SOURCE).all()
+    m = prs.multiplier_2025(g, prs.get_scaling(after))
+    mw = prs.capacity(g) * m
+    assert mw.sum() == pytest.approx(150.0 - 3.0 * 1.0)
+    assert sorted(np.round(mw / mw.sum(), 6)) == [0.1, 0.3, 0.6]
+    # totals unchanged in every month and in the 2025 fleet
+    assert_same_totals(after, before, "Croatia")
+    # the remaining rows keep their capacity (the multiplier carries the scaling)
+    pd.testing.assert_series_equal(real_rows(after, "Croatia")["Capacity (MW)"].reset_index(drop=True),
+                                   real_rows(before, "Croatia")["Capacity (MW)"].reset_index(drop=True))
+
+
+def test_like_for_like_undated_farm_first_flagged_totals_unchanged():
+    import farm_placement as fp
+
+    before, after = apply_hr(hr_fleet(undated=True), placement={}), apply_hr(hr_fleet(undated=True))
+    assert_same_totals(after, before, "Croatia")
+    imp = fp.imputed_mask(after)
+    assert imp.sum() == 1 and after.loc[imp, "Source"].str.endswith(fp.IMPUTED_NOTE).all()
+    s = prs.get_scaling(after)
+    assert s.imputed["Imputed month"].notna().all()
+    # imputed: in the as-built fleet from its imputed month, under the cap like the other farms
+    assert prs.farm_check(after, "Croatia", OPERATING, 3.0)["Within cap"].all()
+    assert pd.Timestamp(after.loc[imp, "Start date"].iloc[0]).year >= 2015
+
+
+def test_like_for_like_undated_farm_that_fits_nowhere_stays_in_the_2025_fleet():
+    """Without room (m close to 1), an undated farm keeps its place in the 2025 fleet, as like for like
+    had it (step 6b's Italy gives such a farm factor 0)."""
+    fleet = gem_rows([
+        {"Country/Area": "Denmark", "Capacity (MW)": 100.0, "Start year": 2015, "Latitude": 55.5, "Longitude": 9.5},
+        {"Country/Area": "Denmark", "Capacity (MW)": 50.0, "Start year": np.nan, "Latitude": 56.0, "Longitude": 9.0},
+        {"Country/Area": "Denmark", "Capacity (MW)": 15.0, "Start year": 2016, "Latitude": 55.0, "Longitude": 10.0,
+         "Other IDs (unit/phase)": "TZ: 1"},
+    ])
+    before, after = apply_hr(fleet, placement={}), apply_hr(fleet)
+    assert_same_totals(after, before, "Denmark")
+    und = after[(after["Country/Area"] == "Denmark") & (prs.capacity(after) == 50.0)]
+    assert pd.isna(und["Start date"].iloc[0])                      # 15 MW of room < 50 MW: not imputed
+    assert prs.multiplier_2025(und, prs.get_scaling(after))[0] == pytest.approx(165.0 / 150.0)
+    assert grid_rows(after, "Denmark").empty                       # m = 1.1: within the cap, no grid point
+
+
+def hr_shape() -> dict:
+    # the official total from 2012: the shape timing starts before the first remaining farm (2015)
+    return {"Croatia": pd.DataFrame({"Date": pd.to_datetime(["2012-12-31", "2016-12-31", "2020-12-31", "2025-12-31"]),
+                                     "MW": [10.0, 40.0, 100.0, 300.0]})}
+
+
+def test_official_shape_m_150_no_real_farm_above_the_cap_and_no_copies():
+    before = apply_hr(placement={}, shape=hr_shape())
+    after = apply_hr(shape=hr_shape())
+    rec = prs.get_scaling(after).countries.set_index("Country").loc["Croatia"]
+    assert rec["Timing"] == prs.SHAPE and rec["Largest multiplier before placement"] > 100
+    # before: copies of the 2015 farm carry the shape from December 2012; after: grid points
+    copies = real_rows(before, "Croatia").shape[0] < before[before["Country/Area"] == "Croatia"].shape[0]
+    assert copies
+    assert not after["GEM phase ID"].astype(str).str.match(r"^PVSCALE:G\d").any()
+    assert prs.farm_check(after, "Croatia", OPERATING, 3.0)["Within cap"].all()
+    assert_same_totals(after, before, "Croatia")
+    t = totals(after, "Croatia")
+    assert t["2012-12"] == pytest.approx(150.0 * 10.0 / 300.0) and t["2025-12"] == pytest.approx(150.0)
+    g = grid_rows(after, "Croatia")
+    s = prs.get_scaling(after)
+    assert (prs.capacity(g) * prs.multiplier(g, 2012, 12, s)).sum() == pytest.approx(5.0)   # no farm yet: all on the grid
+
+
+def test_grid_rows_without_2025_capacity_end_after_their_last_month():
+    """m = 3 (within the cap in 2025), but the shape asks for more than 3 x the 10 MW farm in 2019."""
+    fleet = gem_rows([
+        {"Country/Area": "Croatia", "Capacity (MW)": 10.0, "Start year": 2012, "Latitude": 45.8, "Longitude": 16.0},
+        {"Country/Area": "Croatia", "Capacity (MW)": 40.0, "Start year": 2020, "Latitude": 43.5, "Longitude": 16.4},
+        {"Country/Area": "Croatia", "Capacity (MW)": 100.0, "Start year": 2016, "Latitude": 45.0, "Longitude": 15.0,
+         "Other IDs (unit/phase)": "TZ: 5"},
+    ])
+    before, after = apply_hr(fleet, placement={}, shape=hr_shape()), apply_hr(fleet, shape=hr_shape())
+    assert_same_totals(after, before, "Croatia")
+    assert prs.farm_check(after, "Croatia", OPERATING, 3.0)["Within cap"].all()
+    g = grid_rows(after, "Croatia")
+    assert len(g) == 3 and g["Status"].eq("retired").all()
+    assert pd.Timestamp(g["End date"].iloc[0]) == pd.Timestamp("2019-12-31")
+    assert not wind_fleet.in_pv_fleet_2025(g, OPERATING).any()
+
+
+def test_regional_path_is_placed_with_totals_per_region_unchanged():
+    nl_cells = {"Netherlands": pd.DataFrame({"cell": ["gr", "dr", "ut"], "Latitude": [53.22, 52.99, 52.09],
+                                             "Longitude": [6.57, 6.56, 5.12], "population": [2.0, 1.0, 5.0]})}
+    before = apply_nl(placement={})
+    after = apply_nl(placement=ALL, cells=nl_cells)
+    assert not prs.farm_check(before, "Netherlands", OPERATING, 3.0)["Within cap"].all()
+    assert prs.farm_check(after, "Netherlands", OPERATING, 3.0)["Within cap"].all()
+    assert_same_totals(after, before, "Netherlands")
+    for region in ("Groningen", "Drenthe", "Utrecht"):
+        for y, mo in ((2014, 12), (2016, 6), (2020, 12), (2025, 12)):
+            assert effective(after, "Netherlands", region, y, mo, prs.MWP) == pytest.approx(
+                effective(before, "Netherlands", region, y, mo, prs.MWP), rel=1e-9, abs=1e-9)
+        assert effective_2025(after, "Netherlands", region, prs.MWP) == pytest.approx(
+            effective_2025(before, "Netherlands", region, prs.MWP))
+    # Utrecht has no remaining row: its capacity on its own cell (nearest anchor: its region point)
+    g = grid_rows(after, "Netherlands")
+    assert set(g.loc[g[prs.REGION_COL] == "Utrecht", "Latitude"]) == {52.09}
+    # the German row (no TZ rows) is untouched
+    assert prs.multiplier(after[after["Country/Area"] == "Germany"], 2020, 6).tolist() == [1.0]
+
+
+def test_country_without_cells_uses_its_farms_boxes():
+    after = apply_hr(cells=None)
+    g = grid_rows(after, "Croatia")
+    assert len(g) and g["GEM phase ID"].str.contains(":box:").all()
+    assert prs.farm_check(after, "Croatia", OPERATING, 3.0)["Within cap"].all()
+    assert_same_totals(after, apply_hr(placement={}), "Croatia")
+
+
+def test_cells_can_be_read_on_first_use():
+    seen = []
+
+    def cells(country, deg):
+        seen.append((country, deg))
+        return HR_CELLS.get(country)
+
+    a = prs.apply(hr_fleet(), EMPTY_TARGETS, lambda c: OPERATING, verbose=False, placement=ALL, cells=cells)
+    assert seen == [("Croatia", 0.25)]
+    assert set(grid_rows(a, "Croatia")["Latitude"]) == set(HR_CELLS["Croatia"]["Latitude"])
+
+
 # ------------------------------------------------------------------------------------ the switch
 
 def test_switch_off_gives_the_old_fleet():

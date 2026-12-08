@@ -464,10 +464,11 @@ def load_pv_tracker(
     the official total (pv_regional_scaling.apply, shape); official: the official PV table
     (default official_tables.pv_csv(): the full table, else the filtered one with a warning).
 
-    pv_placement (default config.PV_PLACEMENT; {} gives step 6's placement): regional countries
-    listed there bring in their undated farms first (imputed starts), cap the multiplier per farm
-    and put the rest on grid points weighted by population (pv_regional_scaling.scale_country_placed);
-    cells: country -> grid cells (default population_cells).
+    pv_placement (default config.PV_PLACEMENT; {} gives step 6's placement): the scaled countries
+    it covers (by name, or the "*" entry, step 11) bring in their undated farms first (imputed
+    starts), cap the multiplier per farm and put the rest on grid points weighted by population
+    (pv_regional_scaling.scale_country_placed); cells: country -> grid cells, or a callable
+    (country, grid_deg) (default population_cells, read on first use).
     """
     if gem is None:
         gem = _read_tracker_csv(config.SOLAR_TRACKER_CSV)
@@ -483,8 +484,8 @@ def load_pv_tracker(
         if config.PV_TZ_OFFICIAL_SHAPE if official_shape is None else official_shape:
             shape = official_shape_series(official)
         placement = config.PV_PLACEMENT if pv_placement is None else pv_placement
-        if cells is None:
-            cells = placement_cells(placement)
+        if cells is None:   # read on first use: the "*" entry covers countries only apply knows
+            cells = population_cells
         df = pv_regional_scaling.apply(df, targets, pv_statuses, override=scaling_override, verbose=verbose,
                                        shape=shape, shape_min_m=config.PV_TZ_SHAPE_MIN_M,
                                        timing=config.PV_TZ_TIMING, placement=placement, cells=cells)

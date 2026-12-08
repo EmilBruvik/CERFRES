@@ -842,8 +842,9 @@ December 2025.
   operation in December 2025, `wind_fleet.in_pv_fleet_2025`, rows with coordinates as
   `select_pv_fleet` counts them), in MWac-equivalent (MWp/dc rows at MWp / 1.25: every TZ row is
   rated MWac, the remaining rows partly MWp/dc, and MWac-eq is what the power model produces energy
-  from). m multiplies every remaining row in every month: the 2025 utility capacity (MWac-eq) equals
-  that of v1.2.0 with the TZ rows, and the timing follows the remaining rows (no fallback rows).
+  from). The country's utility capacity in every month is m times its remaining rows in operation
+  (until step 11, m multiplied those rows themselves; now it is placed, below): the 2025 utility
+  capacity (MWac-eq) equals that of v1.2.0 with the TZ rows, and the timing follows the remaining rows.
   Official totals are not used, so no country's rooftop PV is put on its farms. In raw MW
   (Capacity (MW) whatever its rating) the 2025 utility capacity is up to 15 % higher where the
   remaining rows are MWp/dc, and the distributed scale of `select_pv_fleet` (per raw MW) moves with
@@ -1005,10 +1006,75 @@ ODbL.
 
 **Caveat.** In every scaled country, per-farm PV output (and the PV grid) is an estimate: a
 remaining farm carries part of its region's (Spain, Netherlands) or country's (like for like)
-capacity, not only its own. In the regional case the regional totals follow the targets; in the
-like-for-like case only the 2025 national utility capacity is fixed, and the years before follow
-the remaining farms (or, since step 5b, the official total: below). Plant-level values are not
-observed values.
+capacity, not only its own (at most 3 times its own since step 11), and grid points carry the rest.
+In the regional case the regional totals follow the targets; in the like-for-like case only the
+2025 national utility capacity is fixed, and the years before follow the remaining farms (or, since
+step 5b, the official total: below). Plant-level values are not observed values.
+
+### No extreme per-farm multipliers (step 11)
+
+**The problem.** The scaling put a country's whole utility capacity on the farms that remained after
+the TZ drop: like for like with m, official shape with a factor per month (and copies of the
+earliest later farms before the first one), regional with k per region and month. Where few farms
+remain this concentrated all of a country's utility PV on a few MW of farms (Croatia: m = 151 in
+every month; Estonia 387 in December 2022 under the official shape; Hungary 145; the Netherlands
+103 and Spain 35 on the regional path). Totals were right, the placement was not: the weather of a
+handful of sites stood for the country. Step 6b had fixed the same for Italy.
+
+**The fix (`config.PV_PLACEMENT["*"]`, `farm_placement.ALL`).** Every PV country scaled after the TZ
+drop now goes through step 6b's placement with Italy's cap (3). The path itself (regional, like for
+like, official shape) is computed as before, and the capacity it gives the power model, per region
+(the country where it has no region map: every like-for-like country) and month, and in the PV
+2025 fleet, carriers included (`pv_regional_scaling.effective_targets`), is then placed
+(`scale_country_placed` with those totals): undated real farms first (imputed start month, flagged
+`Start year imputed (CERFRES)`), then every real farm of the region at k = min(capacity / W, 3),
+then the rest on one grid row per populated 0.25° cell of the region, weighted by population
+(`PVSCALE:grid:...`, flagged as carriers like Italy's). Spain's and the Netherlands' cells take the
+region of the nearest farm row or region point (`row_region_cells`), as their PV regions are names,
+not `regions.py` codes. A region with no cell takes its region point; a country with neither would
+take its farms' own 0.25° boxes (none in the current fleet). A grid row is in operation from the
+first month with capacity on the grid; where the grid holds nothing in the 2025 fleet (Estonia,
+Hungary, Lithuania, Bulgaria, Latvia: their factors exceed 3 only in earlier months) it ends after its last
+such month, so it does not sit in the 2025 fleet and its outputs with factor 0 (Italy's two such
+regions too). Undated farms that fit nowhere stay in
+the 2025 fleet with the region's 2025 factor, as the path had them (Italy gives them 0). Italy,
+listed by name, keeps the direct placement of its targets. `{}` switches the placement off.
+
+**Totals.** Every national total of every month 1980–2025 and of the PV 2025 fleet is the path's:
+largest relative difference 3·10⁻¹⁵ over all countries (`scripts/placement_audit_qa.py --compare`).
+Bidding zones: only Denmark's split moves (DK1/DK2, at most 13 MW in an as-built month: undated farms
+imputed by largest-first fit, one region for the country); its 2025 fleet is unchanged. Norway has no
+grid point and no imputed farm, so its zones are unchanged.
+
+**Audit** (`scripts/placement_audit_qa.py`: the largest capacity at a real farm over its own, in any
+month 1995–2025 or in the 2025 fleet; a carrier copy counts at its farm's site). Before → after,
+utility PV:
+
+| Country | Path | Largest multiplier | Grid MWac-eq, largest month | Grid MWac-eq, 2025 fleet | Of the 2025 fleet |
+|---|---|---:|---:|---:|---:|
+| Estonia | official shape (m 2.78) | 387 → 3.00 | 510 | 0 | 0 % |
+| Croatia | official shape (m 151) | 151 → 3.00 | 266 | 266 | 98 % |
+| Hungary | official shape (m 2.93) | 145 → 3.00 | 291 | 0 | 0 % |
+| Netherlands | regional | 103 → 3.00 | 1 734 | 1 463 | 21 % |
+| Slovakia | official shape (m 15.0) | 69 → 3.00 | 707 | 707 | 80 % |
+| Lithuania | official shape (m 2.74) | 39 → 3.00 | 148 | 0 | 0 % |
+| Spain | regional | 35 → 3.00 | 2 485 | 2 485 | 6 % |
+| Austria | official shape (m 3.63) | 32 → 3.00 | 351 | 141 | 17 % |
+| Slovenia | official shape (m 10.5) | 23 → 3.00 | 72 | 67 | 71 % |
+| Czech Republic | official shape (m 11.5) | 22 → 3.00 | 2 060 | 2 060 | 74 % |
+| Cyprus | official shape (m 15.3) | 15 → 3.00 | 319 | 319 | 80 % |
+| Serbia | official shape (m 7.38) | 7.4 → 3.00 | 139 | 118 | 59 % |
+| North Macedonia | official shape (m 6.11) | 6.1 → 3.00 | 224 | 224 | 51 % |
+| Belgium | official shape (m 3.65) | 5.8 → 3.00 | 211 | 156 | 18 % |
+| Bulgaria | official shape (m 2.26) | 3.3 → 3.00 | 143 | 0 | 0 % |
+
+Before, the carriers were copies of later farms and region points (Spain 368 MW, the Netherlands 519
+MW at most); after, grid points only. Every other scaled country was within the cap already (Italy
+2.91, Romania 2.89, Latvia 2.45, Ukraine 2.10, the like-for-like countries with m < 2); it is routed
+the same way and changes only where an undated farm fits under its capacity (Spain 68 rows, 3 045
+MWac-eq; the UK 8, Portugal 10, Hungary, Slovakia, Ukraine, Denmark, Ireland, Greece, Poland a few).
+Wind needs no change: every scaled country holds the cap 2 (step 7; largest 2.00), and Germany's
+synthetic retired farms sit at 0.25° cells, not at farms.
 
 ## Distributed PV
 
@@ -1049,9 +1115,9 @@ the step-4c TZ multiplier), converted to the series' rating. Rules:
   had lowered it where raw MW rose).
 - **TZ timing** (`PV_TZ_OFFICIAL_SHAPE`, on): a like-for-like country with m > 2
   (`PV_TZ_SHAPE_MIN_M`) and an official_residual series takes its utility timing from the
-  official total: U(t) = U25 × O(t) / O(Dec 2025), as a per-month multiplier on the remaining rows
-  (copies of the earliest later rows where none is in operation; `pv_regional_scaling.apply`,
-  timing `official_shape`). Others keep the remaining rows' own timing (`remaining_rows`).
+  official total: U(t) = U25 × O(t) / O(Dec 2025) (`pv_regional_scaling.apply`, timing
+  `official_shape`; since step 11 placed with the cap per farm and grid points, not as a per-month
+  multiplier on the remaining rows). Others keep the remaining rows' own timing (`remaining_rows`).
   `PV_TZ_TIMING` overrides per country. The distributed part is computed after this scaling.
 
 **Official series.** `scripts/fetch_official_capacity.py` now also reads Eurostat nrg_inf_epcrw
@@ -1876,7 +1942,8 @@ per year is 1.3–2.1 in 2010–2023, 2.70 in 2024 and 2.91 in 2025. Per-farm ch
 above 3. Totals per region and year are unchanged (largest difference 5·10⁻¹³ MWac-eq). Utility PV
 rows in Italy: 1 271 (step 6, 19 carriers) → 1 963 (cap 2, 711 grid carriers) → 1 285 (cap 3, 33 grid
 carriers in Liguria and Basilicata, which have no dated row: together at most 2.5 MW, in 2009 only,
-before their imputed farms start). `fleet_totals_qa.py` and `zone_totals_qa.py` give the values of
+before their imputed farms start; since step 11 they end after their last month with capacity, so
+they are no longer in the 2025 fleet with factor 0). `fleet_totals_qa.py` and `zone_totals_qa.py` give the values of
 the cap-2 run (wind identical, PV within 1.5·10⁻¹¹ MW). The power
 model is unchanged, but its inputs change: imputed rows have a start year (the model's single-axis
 tracking applies from 2019 above 50 MW; imputed rows start in 2009–2011).

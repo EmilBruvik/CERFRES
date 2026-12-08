@@ -26,21 +26,22 @@ Decided by Emil on 5 December 2026: drop them, and restore the capacity by scali
      m = (U_rem + U_tz) / U_rem, with U_rem the remaining (non-TZ) and U_tz the TZ utility
      capacity of the PV 2025 fleet (wind_fleet.in_pv_fleet_2025, rows with coordinates, as
      select_pv_fleet counts them), in MWac-equivalent (MWp/dc rows at MWp / 1.25, as the power
-     model produces energy from them). m multiplies every remaining row in every month
-     (like_for_like, scale_like_for_like): the 2025 utility capacity equals that of v1.2.0 with
-     the TZ rows, and the timing follows the remaining rows. Official totals are not used, so a
-     country's rooftop PV is never put on its farms. A country with no remaining utility row in
-     the 2025 fleet is only dropped.
+     model produces energy from them). The country's utility capacity in every month is m times
+     its remaining rows in operation (like_for_like, scale_like_for_like): the 2025 utility
+     capacity equals that of v1.2.0 with the TZ rows, and the timing follows the remaining rows.
+     Official totals are not used, so a country's rooftop PV is never put on its farms. Where that
+     capacity sits is step 5 (since step 11, m no longer multiplies the remaining farms
+     themselves). A country with no remaining utility row in the 2025 fleet is only dropped.
      Timing (step 5b, decided by Emil on 5 December 2026): where few rows remain (m above
      config.PV_TZ_SHAPE_MIN_M, 2) and the country has a usable official PV series (shape: its
      PV_DISTRIBUTED_METHOD is "official_residual"; config.PV_TZ_OFFICIAL_SHAPE, on), the timing
      comes from the official total instead: the country is one region with targets
      U25 x O(t) / O(December 2025) (shape_targets; for a series that ends in 2024, O(December
      2024) stands for the share of U25 already in operation then, from the dates of the remaining
-     and TZ rows together, as one aggregate number), scaled as in steps 3-4 (per-month factors,
-     carrier copies of the earliest later rows where none is in operation). The 2025 utility
-     capacity stays the same. Timing "official_shape" or "remaining_rows" is in Scaling.countries;
-     config.PV_TZ_TIMING overrides it per country.
+     and TZ rows together, as one aggregate number), which gives the national capacity of every
+     month as in steps 3-4 (then placed by step 5). The 2025 utility capacity stays the same.
+     Timing "official_shape" or "remaining_rows" is in Scaling.countries; config.PV_TZ_TIMING
+     overrides it per country.
    - "dropped": the TZ rows are dropped and their MW reported.
    config.PV_TZ_SCALING (country -> "regional" / "like_for_like" / "dropped") overrides the choice.
 3. Within a region (regional case), the target of each month is shared out over the remaining
@@ -55,15 +56,29 @@ Decided by Emil on 5 December 2026: drop them, and restore the capacity by scali
 4. Fallback: where a region has target MW in a month but no remaining row in operation, the
    capacity goes to copies of the region's rows in operation in the nearest later month with rows
    (active only in those months), else to one row at the region's point (its capital, REGION_POINTS
-   or regions.CAPITALS: a population proxy). These carrier rows have IDs "PVSCALE:..." and their own scaling keys.
-5. Placement on real farms (step 6b; config.PV_PLACEMENT, farm_placement.py; Italy): a regional
-   country listed there is scaled by scale_country_placed instead of steps 3-4. Its undated
-   operating rows first get an imputed start month under the region's target (they become real
+   or regions.CAPITALS: a population proxy). These carrier rows have IDs "PVSCALE:..." and their own
+   scaling keys. Steps 3-4 alone are step 6's placement: with config.PV_PLACEMENT = {} they are
+   the result; otherwise step 5 places their capacity.
+5. Placement on real farms (step 6b; config.PV_PLACEMENT, farm_placement.py), so that no real
+   farm carries more than max_scale (3) times its own capacity (scale_country_placed). Its undated
+   operating rows first get an imputed start month under the region's capacity (they become real
    as-built farms, flagged farm_placement.IMPUTED_COL); then every real row of the region gets
-   k = min(target / W, max_scale) (2 by default) and the rest of the target goes to grid carriers at
-   the region's populated cells (WorldPop, the distributed-PV rasters; IDs "PVSCALE:grid:...").
-   The target per region and month, and so every total, is unchanged. placement_stats and
-   farm_check report the split and the cap.
+   k = min(capacity / W, max_scale) and the rest goes to grid carriers at the region's populated
+   cells, weighted by population (WorldPop, the distributed-PV rasters; IDs "PVSCALE:grid:...";
+   the region point where it has no cell; the farms' own 0.25 degree boxes where there is neither).
+   placement_stats and farm_check report the split and the cap.
+   - Italy (listed by name, regional targets): its targets are placed directly (step 6b).
+   - Every other scaled country (the "*" entry, step 11): the capacity its own path gives, per
+     region (the country where it has no region map, as for every like-for-like country) and
+     month and in the PV 2025 fleet (effective_targets of steps 2-4: carriers included, rows with
+     coordinates, MWac-equivalent), is placed instead of multiplying its remaining farms: regional
+     (Spain, the Netherlands; grid cells take the region of the nearest farm row or region point,
+     row_region_cells), like for like (m) and official shape (the per-month factors and the
+     carrier copies). So every national and regional total of every month, and of the 2025
+     fleet, is exactly that of steps 2-4. Undated rows that fit nowhere stay in the 2025 fleet
+     with the region's 2025 factor, as steps 2-4 had them (Italy gives them factor 0). Before step
+     11 the remaining farms of these countries carried up to 387 times their capacity (Estonia;
+     Croatia 151, Hungary 145, the Netherlands 103, Spain 35).
 
 How the scaling enters the pipeline: a per-row, per-month multiplier on the output of the
 unchanged power model (Scaling.multiplier, Scaling.multiplier_2025), not a change of Capacity (MW).
@@ -77,7 +92,8 @@ has a key in column "PV scaling key". Consumers: weather_energy_monthly.PVCalcul
 capacity), scripts/fleet_totals_qa.py and scripts/build_factor_qa.py.
 
 Per-farm outputs in scaled countries are therefore regional (or, in the like-for-like case,
-national) estimates, not plant-level values.
+national) estimates, not plant-level values; grid carriers and imputed starts are flagged as
+estimates (carrier IDs "PVSCALE:", farm_placement.IMPUTED_COL).
 """
 from __future__ import annotations
 
@@ -545,14 +561,26 @@ def _undated(rows: pd.DataFrame, statuses) -> np.ndarray:
     return counted & np.isnat(first) & np.isnat(last)
 
 
+def _region_target(targets: pd.DataFrame, region: str, first_rating: str,
+                   monthly: Mapping[str, np.ndarray] | None) -> tuple[np.ndarray, str]:
+    """(target MW per month, rating) of one region: monthly[region] (MWac, step 11) where given,
+    else monthly_target of the region's target rows in their rating."""
+    t_reg = targets[targets["Region"] == region]
+    rating = t_reg["Rating"].dropna().iloc[0] if len(t_reg) and t_reg["Rating"].notna().any() else first_rating
+    if monthly is not None:
+        return np.asarray(monthly.get(region, np.zeros(N_MONTHS)), dtype=float), MWAC
+    return (monthly_target(t_reg) if len(t_reg) else np.full(N_MONTHS, np.nan)), rating
+
+
 def impute_undated(rows: pd.DataFrame, country: str, targets: pd.DataFrame, statuses,
-                   region: pd.Series) -> tuple[dict, pd.DataFrame]:
+                   region: pd.Series, monthly: Mapping[str, np.ndarray] | None = None) -> tuple[dict, pd.DataFrame]:
     """(label -> start Timestamp, report): the undated operating rows of each region (coordinates,
     capacity > 0) get the first month from which they fit, with the farms imputed before them and
     the dated rows in operation, under the region's monthly target at every later month
     (farm_placement.impute, largest first, GEM's phase hints). Months without a target are not
-    allowed. Report: one row per undated farm (Region, ID, MW in the target's rating, Hint,
-    Imputed month, NaN where it did not fit)."""
+    allowed. monthly (step 11): region -> MWac per month instead of the target table. Report: one
+    row per undated farm (Region, ID, MW in the target's rating, Hint, Imputed month, NaN where it
+    did not fit)."""
     import farm_placement as fp
 
     xy = _has_xy(rows)
@@ -566,9 +594,7 @@ def impute_undated(rows: pd.DataFrame, country: str, targets: pd.DataFrame, stat
     reg = region.to_numpy(dtype=object)
     first_rating = targets["Rating"].dropna().iloc[0] if targets["Rating"].notna().any() else MWAC
     for code in sorted(set(reg[und]) - {None}, key=str):
-        t_reg = targets[targets["Region"] == code]
-        rating = t_reg["Rating"].dropna().iloc[0] if len(t_reg) and t_reg["Rating"].notna().any() else first_rating
-        T = monthly_target(t_reg) if len(t_reg) else np.full(N_MONTHS, np.nan)
+        T, rating = _region_target(targets, code, first_rating, monthly)
         w = cap * rating_factor(rows["Capacity Rating"], rating) * (reg == code) * xy
         room = T - act.astype(float) @ w
         sel = rows.index[und & (reg == code)]
@@ -589,9 +615,9 @@ def impute_undated(rows: pd.DataFrame, country: str, targets: pd.DataFrame, stat
 
 
 def _grid_rows(template: pd.DataFrame, country: str, region: str, cells: pd.DataFrame, peak: float, rating: str,
-               start: pd.Period) -> pd.DataFrame:
-    """One carrier row per grid cell of the region (cells: cell, Latitude, Longitude, weight), open
-    from start, Capacity (MW) = max(1, weight x peak)."""
+               start: pd.Period, end: pd.Period = LAST_MONTH) -> pd.DataFrame:
+    """One carrier row per grid cell of the region (cells: cell, Latitude, Longitude, weight), in
+    operation from start to end (open if end is the last month), Capacity (MW) = max(1, weight x peak)."""
     out = []
     for _, c in cells.iterrows():
         row = pd.DataFrame([{col: np.nan for col in template.columns}])
@@ -602,14 +628,22 @@ def _grid_rows(template: pd.DataFrame, country: str, region: str, cells: pd.Data
         row["Capacity Rating"] = rating
         row["Technology Type"] = "PV"
         row["Latitude"], row["Longitude"] = float(c["Latitude"]), float(c["Longitude"])
-        row[ID_COL] = f"grid:{_key(country)}:{region}:{c['cell']}"
-        out.append(_carrier_rows(template, row, "", start, LAST_MONTH, GRID_SOURCE))
+        # region codes (IT-75) as they are; names (Castilla y León, a country) as plain keys
+        reg_id = region if re.fullmatch(r"[A-Za-z0-9-]+", str(region)) else _key(region)
+        row[ID_COL] = f"grid:{_key(country)}:{reg_id}:{c['cell']}"
+        out.append(_carrier_rows(template, row, "", start, end, GRID_SOURCE))
     return pd.concat(out, ignore_index=True) if out else template.iloc[0:0]
 
 
-def region_grid(cells: pd.DataFrame | None, region: str, point: tuple[float, float] | None) -> pd.DataFrame:
+FARM_BOXES = "farm boxes"
+
+
+def region_grid(cells: pd.DataFrame | None, region: str, point: tuple[float, float] | None,
+                farms: pd.DataFrame | None = None, grid_deg: float = 0.25) -> pd.DataFrame:
     """cell, Latitude, Longitude, weight (population, sum 1) of the region's cells; the region point
-    (capital) where it has none; empty without both."""
+    (capital) where it has none; else (step 11: a country without a population raster and without a
+    point) the region's real farms' own grid_deg boxes, capacity-weighted (farms: Latitude,
+    Longitude, MW; farm_placement.farm_cells; cells named "box:<cell>"); empty without all three."""
     c = cells[cells["Region"] == region] if cells is not None and len(cells) else pd.DataFrame()
     if len(c) and c["population"].sum() > 0:
         return pd.DataFrame({"cell": c["cell"].astype(str).to_numpy(), "Latitude": c["Latitude"].to_numpy(float),
@@ -617,13 +651,43 @@ def region_grid(cells: pd.DataFrame | None, region: str, point: tuple[float, flo
                              "weight": (c["population"] / c["population"].sum()).to_numpy(float)})
     if point is not None:
         return pd.DataFrame({"cell": ["capital"], "Latitude": [point[0]], "Longitude": [point[1]], "weight": [1.0]})
+    if farms is not None and len(farms):
+        import farm_placement as fp
+
+        b = fp.farm_cells(farms["Latitude"], farms["Longitude"], farms["MW"], grid_deg)
+        if len(b) and b["population"].sum() > 0:
+            return pd.DataFrame({"cell": "box:" + b["cell"].astype(str).to_numpy(), "Latitude": b["Latitude"].to_numpy(float),
+                                 "Longitude": b["Longitude"].to_numpy(float),
+                                 "weight": (b["population"] / b["population"].sum()).to_numpy(float)})
     return pd.DataFrame(columns=["cell", "Latitude", "Longitude", "weight"])
+
+
+def row_region_cells(cells: pd.DataFrame | None, rows: pd.DataFrame, country: str) -> pd.DataFrame | None:
+    """cells (farm_placement.CELL_COLUMNS) with Region from the nearest anchor: the rows (with
+    coordinates) and their REGION_COL, plus the country's REGION_POINTS (step 11, for countries whose
+    PV regions are not regions.py codes: Spain's autonomous communities by name, Dutch provinces).
+    None without cells."""
+    import farm_placement as fp
+
+    if cells is None or not len(cells):
+        return None
+    xy = _has_xy(rows) & rows[REGION_COL].notna().to_numpy()
+    a = pd.DataFrame({"Latitude": pd.to_numeric(rows.loc[xy, "Latitude"]).to_numpy(float),
+                      "Longitude": pd.to_numeric(rows.loc[xy, "Longitude"]).to_numpy(float),
+                      "Region": rows.loc[xy, REGION_COL].to_numpy(dtype=object)})
+    pts = [(la, lo, r) for (c, r), (la, lo) in REGION_POINTS.items() if c == country]
+    if pts:
+        a = pd.concat([a, pd.DataFrame(pts, columns=["Latitude", "Longitude", "Region"])], ignore_index=True)
+    out = cells.reset_index(drop=True).copy()
+    out["Region"] = fp.region_of_cells(out, a).to_numpy()
+    return out
 
 
 def scale_country_placed(
     df: pd.DataFrame, country: str, targets: pd.DataFrame, statuses, placement,
     cells: pd.DataFrame | None = None, point: Callable[[str], tuple[float, float] | None] | None = None,
-    one_region: bool = False,
+    one_region: bool = False, monthly: Mapping[str, np.ndarray] | None = None,
+    target_2025: Mapping[str, float] | None = None, keep_undated_2025: bool = False,
 ) -> tuple[pd.DataFrame, dict]:
     """scale_country (regional case) with step 6b's placement (farm_placement.py; placement: a
     farm_placement.PlacementSpec). Same targets, so the same total per region and month:
@@ -637,10 +701,18 @@ def scale_country_placed(
        to capacity.
     3. The overflow, target - k W (all of the target where no row is in operation), goes to grid
        carriers: one row per populated cell of the region (cells, farm_placement.region_cells),
-       factor weight x overflow / Capacity, active from the first month with overflow; the region
-       point where it has no cell. The 2025 fleet the same with the December 2025 target.
+       factor weight x overflow / Capacity, active from the first month with overflow (to its last
+       one where the 2025 fleet has no overflow); the region point where it has no cell, the farms'
+       own boxes where it has neither (region_grid). The 2025 fleet the same with the December 2025
+       target.
 
     one_region: national targets without a region map (Region = the country).
+
+    Step 11 (every other scaled country, apply): monthly gives each region's MWac-equivalent per
+    month and target_2025 its MWac-equivalent in the PV 2025 fleet directly (effective_targets of
+    the country's own scaling path), instead of the target table (which then only names the
+    regions); keep_undated_2025 keeps the undated rows that fit nowhere in the 2025 fleet (with the
+    region's 2025 factor, as that path had them) instead of giving them factor 0.
     """
     import farm_placement as fp
     import wind_fleet
@@ -650,25 +722,27 @@ def scale_country_placed(
     rows[KEY_COL] = pd.Series(None, index=rows.index, dtype=object)
     imputed = pd.DataFrame()
     if placement.impute_undated:
-        starts, imputed = impute_undated(rows, country, targets, statuses, rows[REGION_COL])
+        starts, imputed = impute_undated(rows, country, targets, statuses, rows[REGION_COL], monthly)
         rows = fp.mark_imputed(rows, starts)
     elif fp.IMPUTED_COL not in rows.columns:
         rows[fp.IMPUTED_COL] = False
     xy = _has_xy(rows)
     cap = capacity(rows)
-    left = _undated(rows, statuses)            # undated rows that did not fit: counted nowhere
+    # undated rows that did not fit: counted nowhere (step 6b), or only in the 2025 fleet (step 11)
+    left = np.zeros(len(rows), dtype=bool) if keep_undated_2025 else _undated(rows, statuses)
     act = active_matrix(rows, statuses) & xy[None, :]
     in25 = wind_fleet.in_pv_fleet_2025(rows, statuses) & xy & ~left
     first_rating = targets["Rating"].dropna().iloc[0] if targets["Rating"].notna().any() else MWAC
     keys, factors, f25, table, carriers = [], [], [], [], []
     i25 = month_index(FLEET_MONTH)
-    for region in sorted(set(targets["Region"].dropna()) | set(rows[REGION_COL].dropna())):
-        t_reg = targets[targets["Region"] == region]
-        rating = t_reg["Rating"].dropna().iloc[0] if len(t_reg) and t_reg["Rating"].notna().any() else first_rating
+    regions = set(targets["Region"].dropna()) | set(rows[REGION_COL].dropna())
+    if monthly is not None:
+        regions |= set(monthly)
+    for region in sorted(regions, key=str):
+        T, rating = _region_target(targets, region, first_rating, monthly)
         in_r = (rows[REGION_COL] == region).to_numpy() & xy
         w = cap * rating_factor(rows["Capacity Rating"], rating) * (in_r & ~left)
         W = act.astype(float) @ w
-        T = monthly_target(t_reg) if len(t_reg) else np.full(N_MONTHS, np.nan)
         defined = np.isfinite(T)
         with np.errstate(divide="ignore", invalid="ignore"):
             k_raw = np.where(defined & (W > 0), T / W, np.nan)
@@ -679,7 +753,7 @@ def scale_country_placed(
         overflow = np.where(defined, np.maximum(0.0, np.nan_to_num(T) - k * W), 0.0)
         key = f"{country}|{region}"
         W25 = float((w * in25).sum())
-        T25 = T[i25]
+        T25 = T[i25] if target_2025 is None else float(target_2025.get(region, 0.0))
         if np.isfinite(T25):
             k25 = min(T25 / W25, placement.max_scale) if W25 > 0 else 0.0
             ov25 = max(0.0, T25 - k25 * W25)
@@ -699,15 +773,26 @@ def scale_country_placed(
         grid_mw = np.zeros(N_MONTHS)
         if (overflow > 1e-9).any() or ov25 > 1e-9:
             p = point(region) if point is not None else None
-            g = region_grid(cells, region, p)
+            sel = in_r & (cap > 0)
+            farms = pd.DataFrame({"Latitude": pd.to_numeric(rows.loc[sel, "Latitude"]).to_numpy(float),
+                                  "Longitude": pd.to_numeric(rows.loc[sel, "Longitude"]).to_numpy(float),
+                                  "MW": cap[sel]})
+            g = region_grid(cells, region, p, farms, placement.grid_deg)
+            if len(g) and str(g["cell"].iloc[0]).startswith("box:"):
+                print(f"pv placement {country}/{region}: no population cell and no region point; the overflow "
+                      f"({max(overflow.max(), ov25):.1f} MW at most) goes to {len(g)} {FARM_BOXES} of its farms",
+                      flush=True)
             if g.empty:
                 print(f"pv placement {country}/{region}: {max(overflow.max(), ov25):.1f} MW above the farms' cap "
                       f"with no grid point; left out", flush=True)
             else:
                 on = np.where(overflow > 1e-9)[0]
                 start = MONTHS[int(on[0])] if len(on) else FLEET_MONTH
+                # step 11: carriers without capacity in the 2025 fleet end after their last month
+                # with overflow (a carrier of factor 0 would sit in the 2025 fleet and its outputs)
+                end = LAST_MONTH if ov25 > 1e-9 or not len(on) else MONTHS[int(on[-1])]
                 peak = max(float(overflow.max()), ov25)
-                c = _grid_rows(rows, country, region, g, peak, rating, start)
+                c = _grid_rows(rows, country, region, g, peak, rating, start, end)
                 cw = capacity(c) * rating_factor(c["Capacity Rating"], rating)
                 for j in range(len(c)):
                     ckey = f"{key}|grid{j + 1}"
@@ -727,6 +812,46 @@ def scale_country_placed(
     out[fp.IMPUTED_COL] = fp.imputed_mask(out)
     return out, {"keys": keys, "factors": factors, "factor_2025": f25,
                  "table": pd.concat(table, ignore_index=True) if table else pd.DataFrame(), "imputed": imputed}
+
+
+def effective_targets(rows: pd.DataFrame, info: dict, statuses) -> tuple[dict, dict, float]:
+    """(region -> MWac-equivalent per month, region -> MWac-equivalent in the PV 2025 fleet, the
+    largest multiplier of a real row or of a carrier copy at its site in a month it is in operation
+    or in the 2025 fleet) of one country's scaled rows (scale_country / scale_like_for_like output:
+    REGION_COL, KEY_COL, carriers included; info their keys and factors). What the power model is
+    given: capacity x multiplier of the rows with coordinates in operation, as select_pv_fleet and
+    pv_distributed count them. Step 11 re-places exactly these totals (apply)."""
+    import wind_fleet
+
+    keys = list(info["keys"])
+    s = Scaling(keys=keys, factors=np.array(info["factors"], dtype=float).reshape(len(keys), N_MONTHS),
+                factor_2025=np.array(info["factor_2025"], dtype=float))
+    xy = _has_xy(rows)
+    cap = capacity(rows) * rating_factor(rows["Capacity Rating"], MWAC) * xy
+    idx = s._index(rows)
+    has = idx >= 0
+    F = np.ones((N_MONTHS, len(rows)))
+    F[:, has] = s.factors[idx[has]].T
+    act = active_matrix(rows, statuses) & xy[None, :]
+    in25 = wind_fleet.in_pv_fleet_2025(rows, statuses) & xy
+    m25 = s.multiplier_2025(rows)
+    reg = rows[REGION_COL].to_numpy(dtype=object)
+    lost = (cap > 0) & pd.isna(rows[REGION_COL]).to_numpy()
+    if lost.any():
+        raise ValueError(f"effective_targets: {int(lost.sum())} rows with coordinates and capacity have no region")
+    monthly, t25 = {}, {}
+    for r in sorted(set(reg[cap > 0]), key=str):
+        sel = (reg == r) & (cap > 0)
+        monthly[r] = (act[:, sel] * F[:, sel]) @ cap[sel]
+        t25[r] = float((cap * m25)[sel & in25].sum())
+    ids = rows[ID_COL].astype(str)
+    grid = ids.str.startswith(CARRIER_PREFIX + "grid:").to_numpy()
+    point = rows["Source"].astype(str).str.contains("region point", regex=False).to_numpy() if "Source" in rows else False
+    site = (cap > 0) & ~grid & ~point          # real rows and copies of real rows
+    a = np.where(act & site[None, :], F, -np.inf)
+    b = np.where(in25 & site, m25, -np.inf)
+    best = max(float(a.max()) if a.size else -np.inf, float(b.max()) if b.size else -np.inf)
+    return monthly, t25, best if np.isfinite(best) else np.nan
 
 
 STATS_COLUMNS = ["Year", "Region", "Real dated (MWac-eq)", "Real imputed (MWac-eq)", "Synthetic at farms (MWac-eq)",
@@ -929,6 +1054,15 @@ def timing_for(country: str, m: float, shape: Mapping[str, pd.DataFrame] | None,
     return REMAINING
 
 
+def _cells_for(cells, country: str, spec) -> pd.DataFrame | None:
+    """The country's population cells: cells(country, spec.grid_deg) where cells is callable
+    (weather_energy_monthly.population_cells, read on first use), else cells[country]; None if none."""
+    if cells is None:
+        return None
+    c = cells(country, spec.grid_deg) if callable(cells) else cells.get(country)
+    return c if c is not None and len(c) else None
+
+
 def apply(
     df: pd.DataFrame,
     targets: pd.DataFrame,
@@ -953,10 +1087,14 @@ def apply(
     remaining row is in operation, copies of the earliest later rows). timing overrides the choice
     per country (REMAINING or SHAPE).
 
-    placement (step 6b, config.PV_PLACEMENT): country -> farm_placement entry. A regional country
-    listed there is scaled by scale_country_placed (undated farms first, the cap per farm, grid
-    points; cells: country -> farm_placement.CELL_COLUMNS); its imputed rows are reported in
-    Scaling.imputed."""
+    placement (step 6b, config.PV_PLACEMENT): country -> farm_placement entry, "*" for every
+    other country (farm_placement.ALL, step 11). A regional country listed by name is scaled by
+    scale_country_placed on its targets; every other country it covers is scaled as above and the
+    capacity that gives, per region and month and in the 2025 fleet (effective_targets), is placed
+    by scale_country_placed (undated farms first, the cap per farm, grid points). cells: country ->
+    farm_placement.CELL_COLUMNS, or a callable (country, grid_deg) read on first use. Imputed rows
+    are reported in Scaling.imputed; Scaling.countries has "Placement" and, for step 11, "Largest
+    multiplier before placement"."""
     import farm_placement as fp
     import wind_fleet
 
@@ -975,6 +1113,8 @@ def apply(
                "Remaining rows": len(rows), "Remaining MW, 2025 fleet": float(
                    capacity(rows)[wind_fleet.in_pv_fleet_2025(rows, statuses)].sum()) if statuses else 0.0}
         case = case_for(country, targets, override) if statuses else NONE
+        point_of = lambda r, c=country: REGION_POINTS.get((c, r), regions_mod.CAPITALS.get(r))
+        one_region = False
         if case == LIKE_FOR_LIKE:
             rec.update(like_for_like(rows, drop_c, statuses))
             if not np.isfinite(rec["m"]):
@@ -992,11 +1132,12 @@ def apply(
             if shared:
                 t = split_national(rows, country, t, statuses)
             rec["Target regions"] = (SHARED_BY_REGION if shared else "national") if national else "regional"
+            # its own PV_PLACEMENT entry: the targets are placed directly (step 6b, Italy); the
+            # "*" entry re-places the capacity of step 6's scaling below (step 11)
             pspec = fp.spec_from_config(country, (placement or {}).get(country), "PV_PLACEMENT")
-            point_of = lambda r, c=country: REGION_POINTS.get((c, r), regions_mod.CAPITALS.get(r))
             if pspec is not None:
                 one = national and not shared
-                cells_c = (cells or {}).get(country)
+                cells_c = _cells_for(cells, country, pspec)
                 if cells_c is not None and one:
                     cells_c = cells_c.assign(Region=country)
                 elif cells_c is not None and regions_mod.has_regions(country):
@@ -1014,6 +1155,7 @@ def apply(
             else:
                 out, inf = scale_country(rows, country, NATIONAL if national and not shared else case, t, statuses,
                                          point_of)
+                one_region = national and not shared
             rec["Fallback MW-months"] = float(inf["table"]["Fallback (MW)"].sum())
         elif case == LIKE_FOR_LIKE:
             rec["Timing"] = timing_for(country, rec["m"], shape, shape_min_m, timing)
@@ -1036,6 +1178,32 @@ def apply(
                 rec["Timing"] = REMAINING
                 out, inf = scale_like_for_like(rows, country, rec["m"], statuses)
                 rec["Fallback MW-months"] = 0.0
+            one_region = True
+        replace_spec = fp.spec_from_config(country, fp.entry_for(placement, country), "PV_PLACEMENT")
+        if out is not None and replace_spec is not None and not rec.get("Placement"):
+            # Step 11: the capacity of this path, region by region and month by month (and in the
+            # PV 2025 fleet), placed as in step 6b: undated farms first, the cap per farm, grid points.
+            monthly, t25, before = effective_targets(out, inf, statuses)
+            names = pd.DataFrame({"Country": country, "Region": sorted(monthly, key=str), "Date": pd.NaT,
+                                  "MW": np.nan, "Rating": MWAC, "Source": "step 11: the path's own capacity"})
+            if one_region:
+                cells_c = _cells_for(cells, country, replace_spec)
+                cells_c = cells_c.assign(Region=country) if cells_c is not None else None
+            else:
+                cells_c = row_region_cells(_cells_for(cells, country, replace_spec), out[~out[ID_COL].astype(str)
+                                           .str.startswith(CARRIER_PREFIX)], country)
+            out, inf = scale_country_placed(rows, country, names[TARGET_COLUMNS], statuses, replace_spec, cells_c,
+                                            point_of, one_region=one_region, monthly=monthly, target_2025=t25,
+                                            keep_undated_2025=True)
+            rec["Placement"] = (f"step 11: the {case} path's capacity re-placed (undated first, max scale "
+                                f"{replace_spec.max_scale:g}, grid points)")
+            rec["Largest multiplier before placement"] = before
+            rec["Fallback MW-months"] = float(inf["table"]["Fallback (MW)"].sum())
+            if len(inf["imputed"]):
+                ok = inf["imputed"]["Imputed month"].notna()
+                rec["Undated rows imputed"] = int(ok.sum())
+                rec["Undated rows left out"] = int((~ok).sum())
+                imputed_parts.append(inf["imputed"])
         if out is not None:
             keys += inf["keys"]
             factors += inf["factors"]
@@ -1045,6 +1213,9 @@ def apply(
             info_rows.append(rec)
             if verbose:
                 extra = f" (m = {rec['m']:.4f}, {rec.get('Timing')})" if case == LIKE_FOR_LIKE else ""
+                if "Largest multiplier before placement" in rec:
+                    extra += (f"; placed (step 11): largest multiplier {rec['Largest multiplier before placement']:.2f} "
+                              f"-> at most {replace_spec.max_scale:g}, grid points {rec['Fallback MW-months']:.0f} MW-months")
                 print(f"pv TZ {country}: dropped {len(drop_c)} rows ({mw.sum():.1f} MW); {case} scaling{extra}", flush=True)
             continue
         parts.append(rows)

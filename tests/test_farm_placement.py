@@ -40,9 +40,14 @@ def test_spec_from_config_validates():
         fp.spec_from_config("Italy", {"max_scale": 0.5})
 
 
-def test_config_places_every_scaled_wind_country_and_italian_pv():
-    # step 7: every country with wind scaling places on real farms with the cap 2
-    assert set(config.WIND_PLACEMENT) == set(config.WIND_REGIONAL_SCALING) and set(config.PV_PLACEMENT) == {"Italy"}
+def test_config_places_every_scaled_wind_and_pv_country():
+    # step 7: every country with wind scaling places on real farms with the cap 2; step 11: every
+    # country with PV scaling (Italy by name, the others through the "*" entry) with the cap 3
+    assert set(config.WIND_PLACEMENT) == set(config.WIND_REGIONAL_SCALING)
+    assert set(config.PV_PLACEMENT) == {"Italy", fp.ALL}
+    assert fp.spec_from_config("Croatia", fp.entry_for(config.PV_PLACEMENT, "Croatia")).max_scale == 3.0
+    assert fp.entry_for(config.PV_PLACEMENT, "Italy") is config.PV_PLACEMENT["Italy"]
+    assert fp.entry_for({}, "Croatia") is None and fp.entry_for({"Italy": {}}, "Croatia") is None
     assert all(fp.spec_from_config(c, e).max_scale == 2.0 and fp.spec_from_config(c, e).impute_undated
                for c, e in config.WIND_PLACEMENT.items())
     # wind at most doubled; Italian utility PV at most tripled (step 6c: its targets are about 2.9 x
