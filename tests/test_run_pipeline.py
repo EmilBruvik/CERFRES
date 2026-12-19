@@ -39,7 +39,7 @@ def run(tmp_path):
                      f"--out-dir {{out_dir}} --out-dir-farm {{out_dir_farm}} --spec {spec_file} --calls {calls_file}")
         return [sys.executable, str(DRIVER), "--output-root", str(root), "--years", years, "--months", months,
                 "--month-cmd", month_cmd, "--min-free-gb", "0", "--retry-wait-min", "0", "--poll-seconds", "0.2",
-                "--n-jobs-pv", "4", *extra]
+                "--n-jobs-pv", "4", "--allow-mixed", *extra]   # the fake month files carry no provenance
 
     def go(spec, years="2025", months="1-3", extra=()):
         p = subprocess.run(cmd(spec, years, months, extra), capture_output=True, text=True, timeout=300)
@@ -340,3 +340,61 @@ def test_memory_numbers_are_read():
     assert rp.mem_available() > 0
     assert rp.account_rss() > 0
     assert rp.free_for_us(1e6) > 0
+
+
+# ---------------------------------------------------------------- --pv-from (step 12)
+
+
+def _old_root(path: Path) -> dict:
+    """A run root with finished months, locks, a status file and a STOP file; its file listing."""
+    logs = path / "logs" / "pipeline"
+    (logs / "locks" / "2025_01.lock").mkdir(parents=True)
+    (logs / "locks" / "2025_01.lock" / "owner.json").write_text(json.dumps({"host": "elsewhere", "pid": 1}))
+    (logs / "STOP").write_text("")
+    (logs / "status.tsv").write_text("\t".join(rp.STATUS_COLUMNS) + "\n2025\t01\t1\t1\terror\n")
+    grid = path / "per-farm-production" / "2025" / "02_2025_pv_wind_grid.nc"
+    grid.parent.mkdir(parents=True)
+    grid.write_text("old")
+    return {str(p.relative_to(path)): (p.stat().st_size, p.stat().st_mtime_ns) for p in sorted(path.rglob("*"))}
+
+
+def test_pv_from_overlapping_the_output_root_is_refused(tmp_path):
+    old = tmp_path / "old"
+    old.mkdir()
+    assert rp.pv_from_reason(old, old)
+    assert rp.pv_from_reason(old / "new", old)
+    assert rp.pv_from_reason(tmp_path, old)
+    assert rp.pv_from_reason(tmp_path / "new", tmp_path / "missing")
+    assert rp.pv_from_reason(tmp_path / "new", old) is None
+    assert rp.main(["--output-root", str(old / "sub"), "--pv-from", str(old), "--factor-set", str(tmp_path),
+                    "--dry-run"]) == 3
+    assert not (old / "sub").exists()
+
+
+def test_pv_from_and_wind_turbines_reach_the_month_command(tmp_path, capsys):
+    old = tmp_path / "old"
+    old.mkdir()
+    assert rp.main(["--output-root", str(tmp_path / "new"), "--years", "2015", "--months", "7",
+                    "--factor-set", str(tmp_path), "--pv-from", str(old), "--wind-turbines", "start-year",
+                    "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "--wind-turbines start-year " in out and f" --pv-from {old}" in out
+    # step 13: wakes and the internal per-farm series reach the command too
+    assert "--wind-wakes" not in out and f"--out-dir-farm-series {tmp_path / 'new' / 'per-farm-series'}" in out
+    assert rp.main(["--output-root", str(tmp_path / "new"), "--years", "2015", "--months", "7",
+                    "--factor-set", str(tmp_path), "--wind-wakes", "none", "--no-farm-series", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "--wind-wakes none " in out and "--no-farm-series" in out and "--out-dir-farm-series" not in out
+
+
+@linux_only
+def test_old_locks_status_and_stop_in_the_pv_from_root_do_not_count(run, tmp_path):
+    old = tmp_path / "old"
+    before = _old_root(old)
+    month_cmd_extra = ["--pv-from", str(old)]
+    code, out, calls, status = run({"default": ["ok"]}, months="1-2", extra=month_cmd_extra)
+    assert code == 0, out
+    assert keys(calls) == ["2025-01", "2025-02"]          # neither the old lock nor the old grid counts
+    assert [r["cause"] for r in status] == ["ok", "ok"]   # a fresh status file in the new root
+    after = {str(p.relative_to(old)): (p.stat().st_size, p.stat().st_mtime_ns) for p in sorted(old.rglob("*"))}
+    assert after == before                                 # nothing written in the root read from

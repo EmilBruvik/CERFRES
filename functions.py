@@ -54,19 +54,55 @@ def map_turbine_model(start_year: int, installation_type: str):
         else: 
             return "2023NREL_Bespoke_8.3MW_196", 140.0
 
+#Step 14: reference power curves (turbine_models) whose table stops while still at rated power are
+#held at rated power up to CURVE_HOLD_TO_MS (the cut-out of the other reference curves). A table
+#counts as stopping early when its last point is below CURVE_HOLD_TO_MS and at least
+#CURVE_RATED_FRACTION of the rated power. See turbine_power_table.
+CURVE_HOLD_TO_MS = 25.0
+CURVE_RATED_FRACTION = 0.95
+
+
+def turbine_power_table(turb_name, turbs=None):
+    """(wind speed in m/s, power in kW) of a reference turbine, as every part of the wind model uses
+    it: the raw curve, the smoothed farm curve, the wind-axis scaling to a specific power and the
+    wake thrust coefficient all read it here (step 14).
+
+    turbine_models' table with two corrections:
+    1. Power below 0 is set to 0. DOE_GE_1.5MW_77 lists about -5 kW below cut-in (the turbine's
+       own consumption), which made the wind series of some areas slightly negative.
+    2. A table that stops while still at rated power (at least CURVE_RATED_FRACTION of it) before
+       CURVE_HOLD_TO_MS gets one more point, CURVE_HOLD_TO_MS at rated power. VestasV47_660kW_47
+       stops at 17.91 m/s and DOE_GE_1.5MW_77 at 21.45 m/s. These are the ends of the tables, not
+       cut-outs, but the last point was treated as cut-out: after smoothing a V47 farm gave 0.49 of
+       rated power at 18 m/s and 0.21 at 20 m/s. With the extra point both behave like the reference
+       curves that run to 25 m/s.
+    The other reference curves of map_turbine_model end at 25 m/s (at rated power or dropping to 0
+    there) and are unchanged."""
+    if turbs is None:
+        turbs = Turbines()
+    specs = turbs.specs(turb_name)
+    group = specs.get('group', 'onshore').lower()
+    table = turbs.table(turb_name, group=group)
+    ws = np.asarray(table['wind_speed_ms'], dtype=np.float64)
+    kw = np.clip(np.asarray(table['power_kw'], dtype=np.float64), 0.0, None)
+    rated = float(specs['rated_power'])
+    if ws[-1] < CURVE_HOLD_TO_MS and kw[-1] >= CURVE_RATED_FRACTION * rated:
+        ws = np.append(ws, CURVE_HOLD_TO_MS)
+        kw = np.append(kw, rated)
+    return ws, kw
+
+
 def multi_turb_curve(turb_name, num_turbs, wind_speed_std_dev=1.5):
     turbs = Turbines()
     specs = turbs.specs(turb_name)
 
     multi_wind_speeds = np.arange(0, 40, 0.25)
     multi_power = np.zeros_like(multi_wind_speeds)
-    
-    power_curve = turbs.table(turb_name)
+
     def gaussian_filter(n, sigma):
         return (1 / np.sqrt(2*np.pi*sigma))*np.exp(-(n**2)/(2*sigma))
-    
-    single_turbine_ws = power_curve['wind_speed_ms']
-    single_turbine_power = power_curve['power_kw']
+
+    single_turbine_ws, single_turbine_power = turbine_power_table(turb_name, turbs)
 
     interp_ws = np.linspace(min(single_turbine_ws), max(single_turbine_ws), 500)
     pchip = PchipInterpolator(single_turbine_ws, single_turbine_power)
@@ -106,18 +142,15 @@ def generate_farm_power_curve(turb_name, n_turbines):
         dict: A new power curve dictionary with 'wind_speed_ms' and 'power_kw' for the entire farm.
     """
     turbs = Turbines()
-    specs = turbs.specs(turb_name)
-    group = specs.get('group', 'onshore').lower()
 
     min_ws = 0.0
     max_ws = 40.0
     ws_step = 0.25
     farm_wind_speeds = np.arange(min_ws, max_ws + ws_step, ws_step)
     farm_power = np.zeros_like(farm_wind_speeds)
-    power_curve = turbs.table(turb_name, group=group)
-
-    single_turbine_ws = power_curve['wind_speed_ms']
-    single_turbine_power = power_curve['power_kw']
+    # step 14: the corrected table (no negative power; held at rated power to 25 m/s where the
+    # table stops early), the same as wind_model.CurveBank.table
+    single_turbine_ws, single_turbine_power = turbine_power_table(turb_name, turbs)
     #Interpolation
     interp_ws = np.linspace(min(single_turbine_ws), max(single_turbine_ws), 500)
     interp_power = np.interp(interp_ws, single_turbine_ws, single_turbine_power)
@@ -148,7 +181,15 @@ def interpolate_idw(xrds, lat, lon, var, y_idx, x_idx, ref_height_idx, neighbors
     sub_lats = xrds['latitude'].isel(y=slice(y_min, y_max), x=slice(x_min, x_max)).values
     sub_lons = xrds['longitude'].isel(y=slice(y_min, y_max), x=slice(x_min, x_max)).values
 
-    dists_sq = (sub_lats - lat)**2 + (sub_lons - lon)**2
+    # Step 13: the longitude difference is wrapped to [-180, 180] (as wind_model.idw_neighbours, step
+    # 12b). The grid's longitudes are 0-360 (CERRA) and the farm's -180..180; without the wrap every
+    # cell west of Greenwich was about 360 degrees away, so the "nearest" four were the westernmost
+    # cells of the window, with nearly equal weights. Where no wrap is needed the result is bit for
+    # bit the old one. Solar (estimate_power_final) changes west of Greenwich; the wind model does not
+    # use this function (only estimate_wind_power, the reference of the tests).
+    dlon = sub_lons - lon
+    dlon = dlon - 360.0 * np.round(dlon / 360.0)
+    dists_sq = (sub_lats - lat)**2 + dlon**2
     flat_dists = dists_sq.flatten()
 
     k = min(neighbors, len(flat_dists))
@@ -240,12 +281,11 @@ def estimate_wind_power(country, lat, lon, capacity, startyear, prod_year, statu
         num_turbines = capacity / (rated_power_kw / 1000)
 
         if single_turb_curve:
-            group = specs.get('group', 'onshore').lower()
-            power_curve = turbs.table(turbine_model, group=group)
+            table_ws, table_kw = turbine_power_table(turbine_model, turbs)
             single_turbine_kw = np.interp(
-                wind_ts, 
-                power_curve['wind_speed_ms'], 
-                power_curve['power_kw'],
+                wind_ts,
+                table_ws,
+                table_kw,
                 left=0, right=rated_power_kw
             )
             total_farm_power_mw = (single_turbine_kw * num_turbines) / 1e3
@@ -310,11 +350,47 @@ def get_correction_factor(calc_series, act_series):
     return factor
 
 
+#Step 14: what estimate_power_final does with a GHI above 0 and below min_irr. "zero" (the paper:
+#values below 10 W/m2 are filtered out) sets it to 0; "raise" (to step 13) raised it to min_irr.
+MIN_IRR_ZERO, MIN_IRR_RAISE = "zero", "raise"
+MIN_IRR_RULES = (MIN_IRR_ZERO, MIN_IRR_RAISE)
+#Step 14: the default mounting rule ("> 50 MW and start year >= 2019: single-axis tracking"); a farm
+#is a tracker under it only south of tracking_max_lat when that is given (estimate_power_final)
+TRACKING_MIN_MW = 50.0
+TRACKING_FROM_YEAR = 2019
+
+
+def default_tracking(capacity_mw, start_year, tech_type, lat, tracking_max_lat=None) -> bool:
+    """The default mounting rule of estimate_power_final: single-axis tracking for a farm of more
+    than TRACKING_MIN_MW with a start year from TRACKING_FROM_YEAR, or whose technology names
+    tracking ("track"). tracking_max_lat (step 14, an option; None as before): the size and year
+    rule applies only at latitudes (absolute) below it; a farm the register lists as tracking stays
+    a tracker."""
+    if 'track' in str(tech_type).lower():
+        return True
+    is_large = capacity_mw > TRACKING_MIN_MW
+    is_modern = start_year is not None and isinstance(start_year, (int, float)) and start_year >= TRACKING_FROM_YEAR
+    if tracking_max_lat is not None and abs(float(lat)) >= float(tracking_max_lat):
+        return False
+    return bool(is_large and is_modern)
+
+
 def estimate_power_final(country, lat, lon, capacity_mw, capacity_rating, status, tech_type, xrds,
                          y_idx, x_idx, Spatial_interpolation, min_irr, twilight_zenith_limit,
                          smoothing_window_hours=None, performance_ratio=0.85,
                          start_year=None, prod_year=None, enforce_start_year=False, mounting_type='default',
-                         ignore_status_check=False):
+                         ignore_status_check=False, surface_tilt=None, min_irr_rule=MIN_IRR_ZERO,
+                         tracking_max_lat=None):
+    """PV output in W (pandas Series on the weather times) of one farm.
+
+    Time label (step 14): CERRA's GHI at valid time t is the mean over (t - 1 h, t]; the solar
+    position is taken at t - 30 min, the middle of that hour, and the result is shifted by one step
+    (shift(-1)), so the value labelled t is the mean over [t, t + 1 h), as ENTSO-E's hours (labelled
+    by their start). The last label of a month has no next step and is 0 (always night in Europe).
+
+    surface_tilt (step 14): the tilt in degrees of a fixed (not tracking) system, facing the
+    equator; None: |lat| - 5 (the utility farms). min_irr_rule: what is done with 0 < GHI < min_irr
+    (MIN_IRR_RULES; default "zero"). tracking_max_lat: see default_tracking."""
 
     # 0. Initial Status Checks. The pipeline decides which rows count from their dates
     # (wind_fleet.in_operation) and skips this check; the status does not enter the model.
@@ -368,8 +444,12 @@ def estimate_power_final(country, lat, lon, capacity_mw, capacity_rating, status
         weather_df.fillna(0, inplace=True)
 
         if min_irr:
+            # step 14: the paper filters out values below min_irr (set to 0); until step 13 they were
+            # raised to min_irr (min_irr_rule "raise")
+            if min_irr_rule not in MIN_IRR_RULES:
+                raise ValueError(f"min_irr_rule must be one of {MIN_IRR_RULES}, got {min_irr_rule!r}")
             low_mask = (weather_df['ghi'] > 0) & (weather_df['ghi'] < min_irr)
-            weather_df.loc[low_mask, 'ghi'] = min_irr
+            weather_df.loc[low_mask, 'ghi'] = 0.0 if min_irr_rule == MIN_IRR_ZERO else min_irr
 
         # 4. Solar Position Shift (Geometric Alignment)
         # Shift -30 mins (Center of accumulation interval)
@@ -403,12 +483,7 @@ def estimate_power_final(country, lat, lon, capacity_mw, capacity_rating, status
         if mounting_type == 'single_axis':
             use_tracking = True
         elif mounting_type == 'default':
-            is_large = capacity_mw > 50
-            is_modern = start_year is not None and isinstance(start_year, (int, float)) and start_year >= 2019
-            if is_large and is_modern:
-                use_tracking = True
-            if 'track' in str(tech_type).lower():
-                use_tracking = True
+            use_tracking = default_tracking(capacity_mw, start_year, tech_type, lat, tracking_max_lat)
 
         if use_tracking:
             tracker_data = pvlib.tracking.singleaxis(
@@ -420,7 +495,7 @@ def estimate_power_final(country, lat, lon, capacity_mw, capacity_rating, status
             surface_tilt = np.nan_to_num(tracker_data['surface_tilt'], nan=0)
             surface_azimuth = np.nan_to_num(tracker_data['surface_azimuth'], nan=180)
         else:
-            surface_tilt = abs(lat) - 5
+            surface_tilt = abs(lat) - 5 if surface_tilt is None else float(surface_tilt)
             surface_azimuth = 180 if lat > 0 else 0
 
         # 7. POA Calculation
@@ -495,7 +570,8 @@ def estimate_power_final(country, lat, lon, capacity_mw, capacity_rating, status
         power_ac = pd.Series(power_ac_vals, index=weather_df.index)
         power_ac = power_ac * performance_ratio
         
-        # Shift -1 (Hour) to fix timestamp labeling (Interval Ending -> Interval Starting)
+        # Shift -1 (hour): the GHI at t is the mean over (t - 1 h, t], so after the shift the value
+        # labelled t is the mean over [t, t + 1 h) (interval ending -> interval starting)
         power_ac = power_ac.shift(-1)
 
         if smoothing_window_hours is not None and smoothing_window_hours > 0:
@@ -506,6 +582,72 @@ def estimate_power_final(country, lat, lon, capacity_mw, capacity_rating, status
     except Exception as e:
         print(f"Could not process PV farm at ({lat}, {lon}). Error: {e}")
         return None
+
+CSP_TROUGH_NS = "trough_ns"   # parabolic trough (or linear Fresnel), horizontal north-south axis
+CSP_TOWER = "tower"           # power tower: two-axis heliostats, no incidence factor
+CSP_COLLECTORS = (CSP_TROUGH_NS, CSP_TOWER)
+
+
+def csp_incidence_factor(zenith_deg, azimuth_deg) -> np.ndarray:
+    """cos(theta) of a collector with a horizontal north-south axis that tracks the sun about it
+    (step 15): sqrt(1 - (sin(zenith) cos(azimuth))^2); azimuth from north (or south: the square is
+    the same). 1 with the sun due east or west, cos(zenith) at solar noon."""
+    s = np.sin(np.radians(np.asarray(zenith_deg, dtype=np.float64))) * np.cos(np.radians(np.asarray(azimuth_deg, dtype=np.float64)))
+    return np.sqrt(np.clip(1.0 - s * s, 0.0, 1.0))
+
+
+def estimate_csp_power_final(lat, lon, capacity_mw, xrds, y_idx, x_idx, Spatial_interpolation, min_irr,
+                             twilight_zenith_limit, smoothing_window_hours=None, dni_ref=900.0,
+                             min_irr_rule=MIN_IRR_ZERO, collector=CSP_TROUGH_NS):
+    """Solar-thermal (CSP) output in W of one plant (step 14, an option: config.PV_SOLAR_THERMAL_MODEL
+    "csp"), on the time axis and with the time label of estimate_power_final (the value labelled t
+    is the mean over [t, t + 1 h)).
+
+    The model of estimate_csp_power (Fig. 1 of the paper): power = DNI / dni_ref x capacity, capped
+    at the capacity, DNI from GHI by the Erbs decomposition. As for PV: the GHI near the plant (IDW
+    of the 4 nearest cells with Spatial_interpolation), the same low-irradiance rule, the solar
+    position at the middle of the accumulation hour (t - 30 min), the zenith capped at
+    twilight_zenith_limit (87 if not given) for the decomposition, nothing with the sun more than
+    85 degrees from the zenith, the same shift and smoothing. No storage and no performance ratio.
+
+    collector (step 15): CSP_TROUGH_NS (default) multiplies the DNI by csp_incidence_factor before
+    the division by dni_ref; CSP_TOWER takes the DNI as it is."""
+    if collector not in CSP_COLLECTORS:
+        raise ValueError(f"collector must be one of {CSP_COLLECTORS}, got {collector!r}")
+    try:
+        if Spatial_interpolation:
+            ssrd = interpolate_idw(xrds, lat, lon, 'irradiance', y_idx, x_idx, ref_height_idx=None, neighbors=4)
+        else:
+            ssrd = xrds['irradiance'].isel(y=y_idx, x=x_idx)
+        time_idx = ssrd['time'].values if hasattr(ssrd, 'time') else xrds['time'].values
+        weather_df = pd.DataFrame(index=pd.to_datetime(time_idx).tz_localize('UTC'))
+        weather_df['ghi'] = np.asarray(ssrd.values if hasattr(ssrd, 'values') else ssrd, dtype=np.float64)
+        weather_df = weather_df[~weather_df.index.duplicated(keep='first')]
+        weather_df.fillna(0, inplace=True)
+        if min_irr:
+            low_mask = (weather_df['ghi'] > 0) & (weather_df['ghi'] < min_irr)
+            weather_df.loc[low_mask, 'ghi'] = 0.0 if min_irr_rule == MIN_IRR_ZERO else min_irr
+
+        location = pvlib.location.Location(latitude=lat, longitude=lon, tz='UTC')
+        solar_position = location.get_solarposition(times=weather_df.index - pd.Timedelta(minutes=30))
+        zenith = solar_position['zenith'].values
+        zenith_dec = np.clip(zenith.copy(), 0, twilight_zenith_limit if twilight_zenith_limit else 87)
+        dni = np.nan_to_num(np.asarray(pvlib.irradiance.erbs(weather_df['ghi'].values, zenith_dec,
+                                                             weather_df.index)['dni'], dtype=np.float64))
+        if collector == CSP_TROUGH_NS:
+            dni = dni * csp_incidence_factor(zenith, solar_position['azimuth'].values)
+        cap_w = float(capacity_mw) * 1_000_000
+        power = np.minimum(np.maximum(dni, 0.0) / float(dni_ref) * cap_w, cap_w)
+        power[zenith > 85] = 0.0
+        power_ac = pd.Series(power, index=weather_df.index).shift(-1)
+        if smoothing_window_hours is not None and smoothing_window_hours > 0:
+            power_ac = power_ac.rolling(window=smoothing_window_hours, center=True, win_type='gaussian').mean(
+                std=smoothing_window_hours / 3)
+        return power_ac.fillna(0)
+    except Exception as e:
+        print(f"Could not process CSP plant at ({lat}, {lon}). Error: {e}")
+        return None
+
 
 def estimate_csp_power(lat, lon, capacity_mw, status, ssrd, ws, temp, al, dni_ref=900):
     """

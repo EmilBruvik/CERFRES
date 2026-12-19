@@ -4,10 +4,13 @@ Operating period (in_operation, operating_on)
 ---------------------------------------------
 Rows are in the standard farm table of fleet_sources.py. A row operates on a day when:
 
-- Start: on or after its Start date where that is known; else from 1 January of its Start year
-  (the whole start year counts). A row with neither (or a start year before 1800) never operates.
-- End: up to and including its End date where that is known; else through 31 December of its
-  Retired year where that is known; else it is still operating.
+- Start: on or after its Start date where that is known; else from config.FLEET_YEAR_ONLY_START
+  of its Start year (step 15: 1 July, the middle of the year; to step 14 1 January, so that every
+  year held the whole year's new farms from January). A row with neither (or a start year before
+  1800) never operates.
+- End: up to and including its End date where that is known; else through
+  config.FLEET_YEAR_ONLY_END of its Retired year (31 December) where that is known; else it is
+  still operating.
 - Status: "operating" rows count within that period. "retired" and "mothballed" rows count only
   if they have an End date or Retired year, and only up to it. No other status ever counts.
 
@@ -127,6 +130,35 @@ def _year_bound(years: np.ndarray, last_day: bool) -> np.ndarray:
     return out
 
 
+YEAR_ONLY_START_DEFAULT = "07-01"
+YEAR_ONLY_END_DEFAULT = "12-31"
+
+
+def year_only_days() -> tuple[str, str]:
+    """("MM-DD" on which a row with only a start year starts, "MM-DD" on which a row with only a
+    retired year ends): config.FLEET_YEAR_ONLY_START and FLEET_YEAR_ONLY_END (step 15)."""
+    import config
+    return (str(getattr(config, "FLEET_YEAR_ONLY_START", YEAR_ONLY_START_DEFAULT)),
+            str(getattr(config, "FLEET_YEAR_ONLY_END", YEAR_ONLY_END_DEFAULT)))
+
+
+def _year_day(years: np.ndarray, month_day: str) -> np.ndarray:
+    """The day month_day ("MM-DD") of each finite year as datetime64[D]; NaT elsewhere (numpy
+    dates, as _year_bound)."""
+    try:
+        month, day = (int(v) for v in str(month_day).split("-"))
+        np.datetime64(f"2001-{month:02d}-{day:02d}")      # a valid day in every year (not 29 February)
+    except (ValueError, TypeError):
+        raise ValueError(f"month_day must be 'MM-DD' (not 02-29), got {month_day!r}") from None
+    out = np.full(len(years), np.datetime64("NaT", "D"), dtype="datetime64[D]")
+    ok = np.isfinite(years)
+    if ok.any():
+        y = np.floor(years[ok]).astype(np.int64) - 1970
+        first_of_month = y.astype("datetime64[Y]").astype("datetime64[M]") + np.timedelta64(month - 1, "M")
+        out[ok] = first_of_month.astype("datetime64[D]") + np.timedelta64(day - 1, "D")
+    return out
+
+
 def operating_period(
     df: pd.DataFrame, operating: tuple[str, ...] | list[str] | set[str] = (OPERATING,)
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -142,13 +174,14 @@ def operating_period(
     retired_year = _numeric(df, "Retired year")
     retired_year = np.where(retired_year >= MIN_VALID_START_YEAR, retired_year, np.nan)
 
+    start_day, end_day = year_only_days()
     first = _dates(df, "Start date")
     no_date = np.isnat(first)
-    first[no_date] = _year_bound(start_year[no_date], last_day=False)
+    first[no_date] = _year_day(start_year[no_date], start_day)
 
     last = _dates(df, "End date")
     no_end = np.isnat(last)
-    last[no_end] = _year_bound(retired_year[no_end], last_day=True)
+    last[no_end] = _year_day(retired_year[no_end], end_day)
 
     operating = set(operating)
     is_operating = np.array([s in operating for s in status], dtype=bool)
@@ -625,7 +658,7 @@ def read_additions(path: str | Path, missing_ok: bool = False) -> pd.DataFrame:
 def addition_rows(additions: pd.DataFrame) -> pd.DataFrame:
     """The additions as farm rows (GEM's wind columns plus the standard ones): Status "operating"
     (or "retired" where an End date is given), Start year from the Start date (a year-only start
-    gives the Start year and no Start date, so it counts from 1 January like a GEM row), Phase
+    gives the Start year and no Start date, so it starts on config.FLEET_YEAR_ONLY_START like a GEM row), Phase
     Name "--", GEM phase ID and Source ID = ID."""
     a = additions.reset_index(drop=True)
     start = _addition_start(a["Start date"])
@@ -795,8 +828,9 @@ def flag(ratio: float) -> str:
 def fleet_date(as_of) -> pd.Timestamp:
     """The day the fleet is taken on for an official value.
 
-    A value as of 1 January is compared with the fleet on 31 December of the year before: start
-    years count from 1 January, so the fleet on 1 January would include the whole year's additions.
+    A value as of 1 January is compared with the fleet on 31 December of the year before (a
+    value of the year's start; to step 14 the fleet on 1 January also held the whole year's rows
+    with only a start year).
     """
     day = pd.Timestamp(as_of).normalize()
     if day.month == 1 and day.day == 1:

@@ -156,6 +156,32 @@ def _xy(df: pd.DataFrame) -> np.ndarray:
     return prs._has_xy(df)
 
 
+def is_solar_thermal(technology) -> np.ndarray | bool:
+    """GEM's "Solar Thermal" technology (case and spaces ignored), per value or for an array."""
+    if isinstance(technology, (pd.Series, np.ndarray, list)):
+        t = pd.Series(technology).astype(str).str.strip().str.lower()
+        return t.str.startswith("solar thermal").to_numpy()
+    return str(technology).strip().lower().startswith("solar thermal")
+
+
+def csp_mask(rows: pd.DataFrame) -> np.ndarray:
+    """True for GEM's solar-thermal rows when they have the CSP model (config.PV_SOLAR_THERMAL_MODEL
+    "csp", the step 14 default); all False otherwise. Official PV series such as REE's "Solar
+    fotovoltaica" hold no solar thermal, so these rows are neither in the official residual's U(t)
+    (pv_rows) nor in the TZ / regional scaling (pv_regional_scaling.apply hold)."""
+    import config
+    if getattr(config, "PV_SOLAR_THERMAL_MODEL", "pv") != "csp" or "Technology Type" not in rows.columns:
+        return np.zeros(len(rows), dtype=bool)
+    return np.asarray(is_solar_thermal(rows["Technology Type"]), dtype=bool)
+
+
+def pv_rows(rows: pd.DataFrame) -> pd.DataFrame:
+    """The rows that count as PV in the official residual's U(t): every row, except GEM's solar
+    thermal rows when they have the CSP model (csp_mask)."""
+    m = csp_mask(rows)
+    return rows[~m] if m.any() else rows
+
+
 def utility_monthly_ac(rows: pd.DataFrame, statuses, scaling: prs.Scaling | None) -> np.ndarray:
     """U(t) in MWac-equivalent over MONTHS: the rows (one country) with coordinates in operation
     in each month (wind_fleet.in_operation), times the TZ-scaling multiplier of the month."""
@@ -304,6 +330,9 @@ DOCUMENTED_FALLS: dict[tuple[str, int], str] = {
     ("Bulgaria", 2014): "Eurostat's own series (1 039 -> 1 029 MW)",
     ("Serbia", 2017): "Eurostat's own series, rounded to whole MW (11 -> 10 MW)",
     ("North Macedonia", 2016): "Eurostat's own series (16.700 -> 16.699 MW)",
+    # step 13 addendum (Kosovo and Moldova on official_residual)
+    ("Kosovo", 2022): "Eurostat's own series (14.148 -> 14.031 MW)",
+    ("Moldova", 2020): "Eurostat's own series (5.0 -> 4.3 MW)",
 }
 
 
@@ -381,7 +410,7 @@ def build(
             raise ValueError(f"pv distributed {country}: official_residual, but no usable official value for "
                              f"Area {code} from {spec.get('sources') or 'any source'}")
         warn_falls(country, ye)
-        rows = df_main[df_main["Country/Area"] == country]
+        rows = pv_rows(df_main[df_main["Country/Area"] == country])
         res = residual(country, ye, spec.get("rating", MWAC), utility_monthly_ac(rows, statuses, scaling),
                        utility_2025_ac(rows, statuses, scaling))
         model.residuals[country] = res

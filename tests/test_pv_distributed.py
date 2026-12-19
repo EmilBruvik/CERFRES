@@ -340,6 +340,22 @@ def test_select_pv_fleet_and_asbuilt_agree_in_december_2025(wem):
     assert wem.asbuilt_pv_with_fraction(10.0, BE_U25, scale, f15) == pytest.approx(100.0)
 
 
+def test_distributed_area_ac_population_share_matches_the_utility_profile(wem):
+    """Step 13 addendum: for a whole country the population path (share 1) has the capacities of the
+    utility path; a share scales them, and an area without utility PV keeps its share of D."""
+    main, dist, model = build_be({"Belgium": pvd.RESIDUAL})
+    wem.set_distributed_model(main, dist, model)
+    fleet, scale = wem.select_pv_fleet(main, dist, "Belgium", "Belgium (BE)")
+    res = model.residuals["Belgium"]
+    for y, m in ((2015, 12), (2020, 6), (2025, 12)):
+        old = wem.distributed_area_ac(main, dist, "Belgium", fleet, scale, y, m, share=None)
+        new = wem.distributed_area_ac(main, dist, "Belgium", fleet, scale, y, m, share=1.0)
+        assert new == pytest.approx(old)
+    assert new[1] == pytest.approx(res.d25)
+    half = wem.distributed_area_ac(main, dist, "Belgium", fleet.iloc[0:0], 1.0, 2025, 12, share=0.5)
+    assert half == pytest.approx((0.5 * res.distributed_on("2025-12-01"), 0.5 * res.d25))
+
+
 def test_constant_scale_country_is_unchanged(wem):
     """A constant_scale country without TZ scaling keeps the v1.2.0 scale (utility + GEM's row) / utility."""
     main = be_dated()

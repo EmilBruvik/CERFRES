@@ -39,7 +39,7 @@ hand-entered MAVIR and SEAI figures are read from config.OFFICIAL_WITHHELD_INPUT
 
     python scripts/fetch_official_capacity.py            # fetch what is missing, then build
     python scripts/fetch_official_capacity.py --no-fetch --date 2026-12-05   # build from the snapshots
-    python scripts/fetch_official_capacity.py --no-fetch --date 2026-12-05 --tables-date 2026-12-07
+    python scripts/fetch_official_capacity.py --no-fetch --date 2026-12-05 --tables-date 2026-12-19
     python scripts/fetch_official_capacity.py --fetch-only
     python scripts/fetch_official_capacity.py --fetch-only --only entsoe_api --entsoe-api-date 2026-12-06
 
@@ -253,7 +253,10 @@ AGEE_LICENCE = f"CC BY 4.0; attribution: {AGEE_ATTRIBUTION}"
 AGEE_LICENCE_URL = "https://creativecommons.org/licenses/by/4.0/"
 AGEE_SOURCE = "AGEE-Stat (UBA)"
 # Year -> (onshore, offshore) MW, Table 4 of the edition "Stand: September 2026" (retrieved 2026-12-05).
-AGEE_WIND_DE = {2000: (6097.0, 0.0), 2001: (8738.0, 0.0)}
+# Step 15: 1990-1999 added (the synthetic history is fitted to them as well).
+AGEE_WIND_DE = {1990: (55.0, 0.0), 1991: (106.0, 0.0), 1992: (174.0, 0.0), 1993: (326.0, 0.0),
+                1994: (618.0, 0.0), 1995: (1121.0, 0.0), 1996: (1549.0, 0.0), 1997: (2089.0, 0.0),
+                1998: (2877.0, 0.0), 1999: (4435.0, 0.0), 2000: (6097.0, 0.0), 2001: (8738.0, 0.0)}
 
 # Licence text of a hand-entered national figure whose source states no licence. Emil decided on
 # 2026-12-06 that the official-totals tables may be published: each such row is one published
@@ -617,7 +620,7 @@ def eurostat_rows(directory: Path) -> tuple[list, list]:
 def fetch_agee(date: str, root=None, use_curl: bool = False) -> Path:
     directory = fetch_util.snapshot_dir(AGEE_GROUP, AGEE_DIR, date, root)
     _try_fetch("DE agee_stat", AGEE_URL, directory, AGEE_FILE, AGEE_LICENCE, AGEE_LICENCE_URL,
-               note=f"AGEE-Stat time series (page {AGEE_PAGE}); Table 4 gives the 2000-2001 onshore values "
+               note=f"AGEE-Stat time series (page {AGEE_PAGE}); Table 4 gives the 1990-2001 onshore values "
                     "in fetch_official_capacity.AGEE_WIND_DE", use_curl=use_curl)
     return directory
 

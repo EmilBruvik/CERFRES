@@ -20,9 +20,14 @@ Method (build_history)
    from the peak year p on, clipped at 0. p is peak_year if set; otherwise the official year
    whose model (steps 3-4) fits G best (least squares over all official years). Taking the
    largest G as the peak would follow noise when G is flat (Germany: 2002-2009 within ±130 MW).
-3. Build. F(p) MW are built in or before p, split over the build years in proportion to the
-   source's onshore capacity commissioned in each year (every row with a start, including rows
-   ended since). So the synthetic capacity in year y <= p is F(p) x (share commissioned by y).
+3. Build. F(p) MW are built in or before p. With pre_peak = "weights", they are split over the
+   build years in proportion to the source's onshore capacity commissioned in each year (every
+   row with a start, including rows ended since), so the synthetic capacity in year y <= p is
+   F(p) x (share commissioned by y). With pre_peak = "gap" (step 15, Germany), the synthetic
+   capacity on 31 December of each official year before p is a least-squares non-decreasing fit
+   of G over those years (clipped to [0, F(p)]): the builds are its year-to-year steps, the rest
+   up to F(p) is built in p, and what stands at the first official year is split over the
+   earlier build years by the commissioning shape.
 4. Removal. R(y) = F(y-1) - F(y) for p < y < last_year; what is left, F(last_year - 1), is
    removed in last_year, so no synthetic farm runs after 1 July of last_year and none is in
    the 2025 fleet. Removals take the oldest build cohorts first. Start and end dates are 1 July.
@@ -73,6 +78,7 @@ class SyntheticHistory:
     location_before: int = 2003
     quantum_mw: float = 10.0
     project_name: str = "Synthetic retired wind farms"
+    pre_peak: str = "weights"   # "weights" or "gap" (module docstring, step 3)
 
 
 @dataclass
@@ -117,30 +123,57 @@ def isotonic_nonincreasing(y, w=None) -> np.ndarray:
 
 # ------------------------------------------------------------------------------------ schedule
 
-def _model(gap: pd.Series, weights: pd.Series, last_year: int, peak: int) -> tuple[pd.Series, pd.Series]:
+PRE_PEAK_MODES = ("weights", "gap")
+
+
+def isotonic_nondecreasing(y, w=None) -> np.ndarray:
+    """Least-squares non-decreasing fit of y (weights w)."""
+    return -isotonic_nonincreasing(-np.asarray(y, dtype=float), w)
+
+
+def _pre_peak_cum(gap: pd.Series, peak: int, peak_mw: float) -> pd.Series | None:
+    """pre_peak = "gap": synthetic MW on 31 December of each year from the first official year to
+    peak - 1 (non-decreasing fit of G, clipped to [0, peak_mw]; years without a value keep the
+    previous year's); None if no official year lies before the peak."""
+    pre = gap[gap.index < peak]
+    if pre.empty:
+        return None
+    cum = pd.Series(np.clip(isotonic_nondecreasing(pre.to_numpy()), 0.0, max(peak_mw, 0.0)), index=pre.index)
+    return cum.reindex(range(int(pre.index.min()), peak)).ffill()
+
+
+def _model(gap: pd.Series, weights: pd.Series, last_year: int, peak: int,
+           pre_peak: str = "weights") -> tuple[pd.Series, pd.Series]:
     """(fit F from peak on, synthetic MW on 31 December of every gap year) for one peak year."""
+    if pre_peak not in PRE_PEAK_MODES:
+        raise ValueError(f"pre_peak must be one of {PRE_PEAK_MODES}, got {pre_peak!r}")
     after = gap[gap.index >= peak]
     fit = pd.Series(np.clip(isotonic_nonincreasing(after.to_numpy()), 0.0, None), index=after.index)
     # Years without an official value keep the previous year's fit (still non-increasing).
     fit = fit.reindex(range(peak, int(after.index.max()) + 1)).ffill()
     w = weights[weights.index <= peak]
     total = float(w.sum())
+    cum = _pre_peak_cum(gap, peak, float(fit.iloc[0])) if pre_peak == "gap" else None
     synth = pd.Series(0.0, index=gap.index)
     for y in gap.index:
         if y < peak:
-            synth[y] = float(fit.iloc[0]) * float(w[w.index <= y].sum()) / total if total > 0 else 0.0
+            if cum is not None:
+                synth[y] = float(cum[y])
+            else:
+                synth[y] = float(fit.iloc[0]) * float(w[w.index <= y].sum()) / total if total > 0 else 0.0
         elif y < last_year:
             synth[y] = float(fit[y])
     return fit, synth
 
 
-def choose_peak(gap: pd.Series, weights: pd.Series, last_year: int) -> tuple[int, pd.Series]:
+def choose_peak(gap: pd.Series, weights: pd.Series, last_year: int,
+                pre_peak: str = "weights") -> tuple[int, pd.Series]:
     """(peak year with the smallest squared misfit of the model to the gap, misfit per candidate)."""
     sse = {}
     for p in gap.index:
         if p >= last_year or float(weights[weights.index <= p].sum()) <= 0:
             continue
-        _, synth = _model(gap, weights, last_year, int(p))
+        _, synth = _model(gap, weights, last_year, int(p), pre_peak)
         sse[int(p)] = float(((synth - gap) ** 2).sum())
     if not sse:
         raise ValueError("no candidate peak year: no build weights before last_year")
@@ -148,11 +181,13 @@ def choose_peak(gap: pd.Series, weights: pd.Series, last_year: int) -> tuple[int
     return int(sse.idxmin()), sse
 
 
-def schedule(gap: pd.Series, build_weights: pd.Series, last_year: int, peak_year: int | None = None) -> Schedule:
+def schedule(gap: pd.Series, build_weights: pd.Series, last_year: int, peak_year: int | None = None,
+             pre_peak: str = "weights") -> Schedule:
     """Fit, build, removal and cohort pairs (oldest removed first) from the gap series.
 
     gap: G per year (official years up to last_year, ascending). build_weights: capacity
-    commissioned per year (any years; only those up to the peak are used).
+    commissioned per year (any years; only those up to the peak are used). pre_peak: how the
+    build before the peak is shaped (module docstring, step 3).
     """
     gap = gap.sort_index().astype(float)
     gap.index = gap.index.astype(int)
@@ -160,13 +195,29 @@ def schedule(gap: pd.Series, build_weights: pd.Series, last_year: int, peak_year
     weights.index = weights.index.astype(int)
     weights = weights[weights > 0]
     if peak_year is None:
-        peak, sse = choose_peak(gap, weights, last_year)
+        peak, sse = choose_peak(gap, weights, last_year, pre_peak)
     else:
         peak, sse = int(peak_year), pd.Series(dtype=float)
-    fit, synth = _model(gap, weights, last_year, peak)
+    fit, synth = _model(gap, weights, last_year, peak, pre_peak)
     peak_mw = float(fit.iloc[0])
     w = weights[weights.index <= peak]
     build = (w / w.sum() * peak_mw) if w.sum() > 0 else w * 0.0
+    cum = _pre_peak_cum(gap, peak, peak_mw) if pre_peak == "gap" else None
+    if cum is not None:
+        # Before the first official year y0: what stands at y0, by the commissioning shape; then
+        # the steps of the fit; the rest up to F(peak) in the peak year.
+        y0 = int(cum.index.min())
+        w0 = w[w.index <= y0]
+        steps = {}
+        if float(w0.sum()) > 0:
+            steps.update((w0 / w0.sum() * float(cum[y0])).to_dict())
+        else:
+            steps[y0] = float(cum[y0])
+        for y in range(y0 + 1, peak):
+            steps[y] = steps.get(y, 0.0) + float(cum[y] - cum[y - 1])
+        steps[peak] = steps.get(peak, 0.0) + peak_mw - float(cum.iloc[-1])
+        build = pd.Series(steps, dtype=float).sort_index()
+        build = build[build > 1e-9]
 
     full = fit.reindex(range(peak, last_year + 1)).ffill()
     removal = {}
@@ -409,7 +460,8 @@ def build_history(rows: pd.DataFrame, official: pd.DataFrame, spec: SyntheticHis
     if gaps.empty:
         raise ValueError(f"{spec.country}: no official onshore values for area {spec.area} "
                          f"from {list(spec.official_sources)} up to {spec.last_year}")
-    sched = schedule(gaps.set_index("Year")["Gap (MW)"], build_weights(rows), spec.last_year, spec.peak_year)
+    sched = schedule(gaps.set_index("Year")["Gap (MW)"], build_weights(rows), spec.last_year, spec.peak_year,
+                     spec.pre_peak)
     cells = cell_weights(rows, spec.cell_deg, spec.location_before)
     pairs = merge_small_pairs(sched.pairs, spec.quantum_mw / 2) if len(sched.pairs) else sched.pairs
     alloc = allocate(pairs, cells, spec.quantum_mw)

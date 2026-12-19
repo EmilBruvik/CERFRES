@@ -10,6 +10,8 @@ data/processed/
 !data/official_pv_capacity.csv
 !data/pv_regional_targets.csv
 !data/wind_fleet_additions.csv
+!data/wind_turbine_typical.csv
+!data/wind_turbine_relations.csv
 # full official capacity tables (rows with Redistributable = no): never in git (step 9);
 # they live outside the repository (config.OFFICIAL_CAPACITY_FULL_DIR); keep this after the "!" lines
 *_full.csv

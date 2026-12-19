@@ -243,7 +243,8 @@ def test_repository_correction_list():
     cap = ro[ro["Field"] == "Capacity (MW)"]
     assert dict(zip(cap["GEM phase ID"], zip(cap["Value"], cap[wf.REPLACES_COL]))) == ROMANIA_CAPACITY
     assert cap["Source"].str.startswith("ANRE, ").all()
-    assert set(ro["Field"]) == {"Start year", "Capacity (MW)"}
+    # step 14 (A7): plus coordinates of rows on GEM's placeholder point (tests/test_ro_review.py)
+    assert set(ro["Field"]) == {"Start year", "Capacity (MW)", "Latitude", "Longitude"}
     # Netherlands (step 7): the IJsselmeer and Noordoostpolder farms GEM marks offshore are onshore for
     # CBS (inland waters), three of them placed in the North Sea; Borssele III & IV placed off IJmuiden;
     # Dronten (= Irene Vorrink) dismantled in 2022
@@ -253,11 +254,16 @@ def test_repository_correction_list():
                                           "G100000925261"}
     assert (types["Value"] == "Onshore").all() and (types[wf.REPLACES_COL] == "Offshore hard mount").all()
     coords = nl[nl["Field"].isin(wf.COORDINATE_FIELDS)]
-    assert len(coords) == 10 and (coords[wf.REPLACES_COL] != "").all()   # 5 farms x (lat, lon)
+    # 6 farms x (lat, lon); step 14 (A7): Westermeerwind phase 2 (285 MW) had phase 1's North Sea point
+    assert len(coords) == 12 and (coords[wf.REPLACES_COL] != "").all()
+    assert set(coords.loc[coords["Note"].str.startswith("Step 14"), "GEM phase ID"]) == {"G100001001438"}
     assert dict(zip(nl.loc[nl["Field"] == "Retired year", "GEM phase ID"],
                     nl.loc[nl["Field"] == "Retired year", "Value"])) == {"G100000925165": "2022"}
-    assert set(corr["Country"]) == {"Norway", "Spain", "Romania", "Netherlands"}
-    assert (corr.loc[~corr["Country"].isin(["Romania", "Netherlands", "Spain"]), wf.REPLACES_COL] == "").all()
+    # step 14 (A7): Italy, rows on placeholder points moved to their region's farms (coordinates only)
+    it = corr[corr["Country"] == "Italy"]
+    assert set(it["Field"]) == set(wf.COORDINATE_FIELDS) and len(it) == 30 and (it[wf.REPLACES_COL] != "").all()
+    assert set(corr["Country"]) == {"Norway", "Spain", "Romania", "Netherlands", "Italy"}
+    assert (corr.loc[~corr["Country"].isin(["Romania", "Netherlands", "Spain", "Italy"]), wf.REPLACES_COL] == "").all()
     assert (corr["Note"].str.len() > 0).all()
     excl = wf.read_exclusions(config.WIND_FLEET_EXCLUSIONS_CSV)
     nl_ex = excl[excl["Country"] == "Netherlands"].set_index("GEM phase ID")["Reason"]
@@ -435,7 +441,10 @@ def test_repository_exclusion_list():
     # Netherlands (step 7): two duplicates and Beaufort (never built), 1 238 MW
     nl = excl[excl["Country"] == "Netherlands"]
     assert len(nl) == 3 and nl["Capacity (MW)"].sum() == pytest.approx(1238.0)
-    assert set(excl["Country"]) == {"Norway", "Romania", "Netherlands"}
+    # United Kingdom (step 13): GEM rows that duplicate REPD rows (Black Law 1b, Lambs Hill), 23 MW
+    uk = excl[excl["Country"] == "United Kingdom"]
+    assert set(uk["GEM phase ID"]) == {"G100000912996", "G100000926035"} and uk["Capacity (MW)"].sum() == 23.0
+    assert set(excl["Country"]) == {"Norway", "Romania", "Netherlands", "United Kingdom"}
     assert excl["Source"].str.len().min() > 0
 
 
@@ -543,7 +552,7 @@ def test_additions_are_validated_and_take_year_only_starts(tmp_path):
         path, index=False)
     rows = wf.addition_rows(wf.read_additions(path)).set_index("GEM phase ID")
     assert rows.loc["REG:1", "Start date"] == pd.Timestamp("2008-03-01") and rows.loc["REG:1", "Start year"] == 2008
-    assert pd.isna(rows.loc["REG:2", "Start date"]) and rows.loc["REG:2", "Start year"] == 2005   # counts from 1 January
+    assert pd.isna(rows.loc["REG:2", "Start date"]) and rows.loc["REG:2", "Start year"] == 2005   # starts on 1 July (step 15)
     assert rows.loc["REG:3", "Status"] == "retired" and rows.loc["REG:3", "Retired year"] == 2020
     assert (rows["Phase Name"] == "--").all() and (rows["Source ID"] == rows.index).all()
     assert "REG:2" in set(rows.index[wf.in_fleet_2025(rows.reset_index())])
@@ -833,12 +842,13 @@ def test_country_timeseries_uses_fleet_rule(monkeypatch):
     calc = wem.WindCalculator.__new__(wem.WindCalculator)
     calc.df = df
     calc.ref_startyear = 2015
+    seen = []
 
-    def fake_power(capacity, status, country, ignore_status_check=False, **_):
-        # As functions.estimate_wind_power: the status check unless it is skipped.
-        if not ignore_status_check and status not in functions.operating_farms(country, "wind"):
-            return None
-        return np.full(T, float(capacity))
+    def fake_power(df_rows, xrds, indexer, **_):
+        # wind_model per row: here each row's capacity in every hour. The status does not enter.
+        seen.extend(df_rows["Status"])
+        cap = pd.to_numeric(df_rows["Capacity (MW)"]).to_numpy(float)
+        return np.tile(cap, (T, 1))
 
     class Indexer:
         def map_points(self, lat, lon):
@@ -849,7 +859,7 @@ def test_country_timeseries_uses_fleet_rule(monkeypatch):
             return pd.Series(dtype=float)
 
     T = 4
-    monkeypatch.setattr(functions, "estimate_wind_power", fake_power)
+    monkeypatch.setattr(calc, "farm_power", fake_power)
     xrds = xr.Dataset(coords={"valid_time": pd.date_range("2005-01-01", periods=T, freq="h")})
 
     # As-built: G20 (retired status, 30 MW) counts 2000-2012; G8 (start 2004, retired year 2025)
@@ -865,6 +875,7 @@ def test_country_timeseries_uses_fleet_rule(monkeypatch):
         assert mw_25 == pytest.approx(np.full(T, 17.0 + 18.0)), year
         assert mw_as == pytest.approx(np.full(T, asbuilt_mw)), year
         assert [df.iloc[i]["GEM phase ID"] for i, _ in farms] == ["G8", "G9"]
+    assert "retired" in seen   # a retired row is modelled before its end, whatever its status
 
     # A country without modelled wind gets nothing, as before.
     calc.df = df.assign(**{"Country/Area": "Georgia"})
@@ -925,9 +936,14 @@ def _ids(mask):
 
 
 def test_in_operation_year_precision():
-    # Start year counts from 1 January; no end: still operating.
-    assert "year only" in _ids(wf.in_operation(DATED, 2010, 1))
-    assert "year only" not in _ids(wf.in_operation(DATED, 2009, 12))
+    # Step 15: a start year alone starts on 1 July (config.FLEET_YEAR_ONLY_START); no end: still operating.
+    assert "year only" in _ids(wf.in_operation(DATED, 2010, 7))
+    assert "year only" not in _ids(wf.in_operation(DATED, 2010, 6))
+    assert "year only" not in _ids(wf.in_operation(DATED, 2010, 1))
+    assert "year only" not in _ids(wf.operating_on(DATED, "2010-06-30"))
+    assert "year only" in _ids(wf.operating_on(DATED, "2010-07-01"))
+    assert "year only" in _ids(wf.operating_on(DATED, "2010-12-31"))   # the year-end fleet is unchanged
+    assert "year only" in _ids(wf.in_operation(DATED, 2010))           # so is "some day of the year"
     assert "year only" in _ids(wf.in_operation(DATED, 2050, 6))
     # Retired year counts through 31 December.
     assert "retired with year" in _ids(wf.in_operation(DATED, 2012, 12))
@@ -963,6 +979,47 @@ def test_in_operation_dates_and_months():
     assert "mothballed with end date" not in _ids(wf.operating_on(DATED, "2019-03-01"))
     # Without a month, the whole year.
     assert "mid-month start" in _ids(wf.in_operation(DATED, 2010))
+
+
+def test_year_only_days_follow_config(monkeypatch):
+    import config
+    assert (config.FLEET_YEAR_ONLY_START, config.FLEET_YEAR_ONLY_END) == ("07-01", "12-31")
+    assert wf.year_only_days() == ("07-01", "12-31")
+    np.testing.assert_array_equal(wf._year_day(np.array([2010.0, np.nan, 1999.0]), "07-01")[[0, 2]],
+                                  np.array(["2010-07-01", "1999-07-01"], dtype="datetime64[D]"))
+    assert np.isnat(wf._year_day(np.array([np.nan]), "07-01")[0])
+    np.testing.assert_array_equal(wf._year_day(np.array([2012.0]), "12-31"),
+                                  wf._year_bound(np.array([2012.0]), last_day=True))
+    for bad in ("02-29", "7-1x", "13-01", "0701"):
+        with pytest.raises(ValueError):
+            wf._year_day(np.array([2010.0]), bad)
+    # The old rule (to step 14) and the measured retired-year option.
+    monkeypatch.setattr(config, "FLEET_YEAR_ONLY_START", "01-01")
+    assert "year only" in _ids(wf.in_operation(DATED, 2010, 1))
+    monkeypatch.setattr(config, "FLEET_YEAR_ONLY_END", "06-30")
+    assert "retired with year" in _ids(wf.in_operation(DATED, 2012, 6))
+    assert "retired with year" not in _ids(wf.in_operation(DATED, 2012, 7))
+
+
+def test_year_only_start_keeps_year_end_fleets():
+    """Only the months of the start year move: the fleet on 31 December and in December is the
+    same under the old and the new rule (also for a row that starts and retires in one year)."""
+    import config
+    rows = DATED.copy()
+    same = _dated([("same year", "retired", 2012, 2012, None, None)])
+    rows = pd.concat([rows, same], ignore_index=True)
+    ids = lambda mask: set(rows["GEM phase ID"][mask])  # noqa: E731
+    assert "same year" in ids(wf.in_operation(rows, 2012, 12))
+    assert "same year" not in ids(wf.in_operation(rows, 2012, 6))
+    new = {y: ids(wf.operating_on(rows, f"{y}-12-31")) for y in range(1999, 2031)}
+    old_start = config.FLEET_YEAR_ONLY_START
+    try:
+        config.FLEET_YEAR_ONLY_START = "01-01"
+        old = {y: ids(wf.operating_on(rows, f"{y}-12-31")) for y in range(1999, 2031)}
+        assert "same year" in ids(wf.in_operation(rows, 2012, 6))
+    finally:
+        config.FLEET_YEAR_ONLY_START = old_start
+    assert new == old
 
 
 def test_in_operation_statuses():

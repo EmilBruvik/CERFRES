@@ -167,9 +167,11 @@ def phases(snapshot):
     return table.set_index("GEM phase ID"), report.set_index("id")
 
 
-def test_grouping_rules(phases):
-    table, report = phases
-    ph = report["phase_id"]
+def test_grouping_rules_by_year(snapshot):
+    """The rule of v1.3.0 (WIND_PHASE_PERIOD "year"): one phase per commissioning year."""
+    _, snap = snapshot
+    table, report = fm.wind_phases(fm.read_wind_units(snap), "MaStR 2026-12-05", period="year")
+    table, ph = table.set_index("GEM phase ID"), report.set_index("id")["phase_id"]
     assert ph["SEE1"] == ph["SEE2"] == "MASTR:SEE1"
     assert len({ph["SEE1"], ph["SEE3"], ph["SEE4"], ph["SEE5"]}) == 4  # year, type, decommissioning date
     assert ph["SEE6"] == ph["SEE7"] == "MASTR:SEE6"                     # Lokation fallback: park name
@@ -181,6 +183,33 @@ def test_grouping_rules(phases):
     assert p["Turbine model"] == "Enercon GmbH E-82" and p["Installation Type"] == "Onshore"
     assert p["Status"] == "operating" and p["Source"] == "MaStR 2026-12-05" and p["Source ID"] == "SEE1"
     assert table.loc["MASTR:SEE14", "Installation Type"] == "Offshore hard mount"
+    assert table.index.str.startswith("MASTR:").all() and table.index.is_unique
+
+
+def test_grouping_rules(phases, snapshot):
+    """Step 12 (WIND_PHASE_PERIOD "month", the default): turbines of one farm commissioned in
+    different months are different phases, each counting from its own date."""
+    assert fm.wind_phase_period() == "month"
+    table, report = phases
+    _, snap = snapshot
+    ph = report["phase_id"]
+    assert ph["SEE1"] == "MASTR:SEE1" and ph["SEE2"] == "MASTR:SEE2"   # May and September 2010
+    assert ph["SEE6"] == "MASTR:SEE6" and ph["SEE7"] == "MASTR:SEE7"   # January and February 2005
+    assert len({ph["SEE1"], ph["SEE3"], ph["SEE4"], ph["SEE5"]}) == 4
+    assert ph["SEE8"] != ph["SEE9"]                                     # same month, 30 km apart
+    p = table.loc["MASTR:SEE1"]
+    assert p["Capacity (MW)"] == 2.0 and p["Number of turbines"] == 1 and p["Start date"] == pd.Timestamp("2010-05-01")
+    q = table.loc["MASTR:SEE2"]
+    assert q["Capacity (MW)"] == 3.0 and q["Start date"] == pd.Timestamp("2010-09-01") and q["Hub height (m)"] == 120.0
+    std = fs.standardize(table.reset_index(), fs.WIND, numeric=True)
+    for month, mw in ((5, 2.0), (8, 2.0), (9, 5.0)):                   # Park A's E-82s in 2010
+        on = wf.in_operation(std, 2010, month) & std["GEM phase ID"].isin(["MASTR:SEE1", "MASTR:SEE2"]).to_numpy()
+        assert std.loc[on, "Capacity (MW)"].sum() == mw
+    # the same year-end capacity as with yearly phases
+    by_year = fs.standardize(fm.wind_phases(fm.read_wind_units(snap), "x", period="year")[0], fs.WIND, numeric=True)
+    for year in (2005, 2010, 2011, 2012, 2015):
+        assert (std.loc[wf.operating_on(std, f"{year}-12-31"), "Capacity (MW)"].sum()
+                == pytest.approx(by_year.loc[wf.operating_on(by_year, f"{year}-12-31"), "Capacity (MW)"].sum()))
     assert table.index.str.startswith("MASTR:").all() and table.index.is_unique
 
 

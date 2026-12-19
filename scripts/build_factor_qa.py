@@ -123,6 +123,26 @@ def pv_area_capacity(pv_main: pd.DataFrame, pv_distributed: pd.DataFrame, countr
     distributed MW follow the utility's convention (raw MWp for MaStR)."""
     fleet, scale = wem.select_pv_fleet(pv_main, pv_distributed, country, area)
     out = []
+    # population profile (step 13 addendum): an official-residual country's D times the area's share
+    # (zones by population), also where the area has no utility PV (Kosovo, Moldova, NO3-NO5)
+    share = wem.distributed_zone_share(country, area)
+    residual_share = share is not None and wem.distributed_model(pv_main, pv_distributed).residuals.get(country) is not None
+    if residual_share:
+        for year in years:
+            for month in months:
+                dist, _ = wem.distributed_area_ac(pv_main, pv_distributed, country, fleet, scale, year, month, share=share)
+                util = 0.0
+                if len(fleet):
+                    cap = pd.to_numeric(fleet["Capacity (MW)"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+                    if ac_equivalent:
+                        cap = cap * wem.pv_regional_scaling.rating_factor(fleet["Capacity Rating"],
+                                                                        wem.pv_regional_scaling.MWAC)
+                    on = wind_fleet.in_operation(fleet, year, month, wem.pv_statuses(country))
+                    mult = wem.pv_regional_scaling.multiplier(fleet, year, month, wem.pv_regional_scaling.get_scaling(pv_main))
+                    util = float((cap * mult)[on].sum())
+                out.append({"Year": year, "Month": month, "utility_mw": util, "distributed_mw": dist,
+                            "total_mw": util + dist})
+        return pd.DataFrame(out)
     if not len(fleet):
         return pd.DataFrame([{"Year": y, "Month": m, "utility_mw": 0.0, "distributed_mw": 0.0, "total_mw": 0.0}
                              for y in years for m in months])

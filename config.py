@@ -8,6 +8,9 @@ from pathlib import Path
 #set this to the directory that contains your CERRA, Solar_data, Wind_data,
 DATA_ROOT = Path("/Data/gfi/vindenergi/nab015")
 
+#the CERFRES version the code makes, recorded in every month file (provenance.py; step 14)
+CERFRES_VERSION: str = "1.3.0"
+
 #input: CERRA weather reanalysis
 CERRA_MULTI_LEVEL_DIR  = DATA_ROOT / "CERRA_multi_level"   # {year}/cerra_{year}_multi_level_{month}.nc
 CERRA_SINGLE_LEVEL_DIR = DATA_ROOT / "CERRA_single_level"  # {year}/reanalysis-cerra-single-levels-{month}-{year}-time{n}.nc
@@ -44,6 +47,31 @@ WIND_FLEET_ADDITIONS_CSV = Path(__file__).resolve().parent / "data" / "wind_flee
 #fleet_sources.PV_LOADERS). A country that is not listed uses GEM. See docs/fleet_sources.md.
 WIND_FLEET_SOURCES: dict[str, str] = {"Germany": "mastr", "France": "georisques", "United Kingdom": "repd",
                                       "Sweden": "vbk", "Denmark": "ens", "Norway": "nve"}
+#commissioning period by which register turbines are grouped into wind phases (MaStR, ENS;
+#fleet_mastr.assign_phases): "month" (step 12: each turbine counts from its own commissioning month)
+#or "year" (v1.3.0: a farm's turbines of one year all counted from the first one's date)
+WIND_PHASE_PERIOD: str = "month"
+#turbine model of the wind power calculation (wind_model.py; step 12): "register" (each row's hub
+#height and specific power, from its register where it has real values, else the typical value of
+#its build-year class, data/wind_turbine_typical.csv) or "start-year" (v1.3.0: reference turbine
+#and hub height from functions.map_turbine_model alone). weather_energy_monthly.py --wind-turbines
+#overrides it.
+WIND_TURBINES: str = "register"
+#typical hub height and specific power per build-year class and onshore / offshore, pooled from the
+#register rows of the modelled European countries (scripts/build_turbine_typical.py)
+WIND_TURBINE_TYPICAL_CSV = Path(__file__).resolve().parent / "data" / "wind_turbine_typical.csv"
+#rotor from turbine rating and hub from rotor, per build-year class and onshore / offshore, fitted on
+#the same register rows (step 13; scripts/build_turbine_typical.py): for rows with a turbine rating
+#but no rotor (REPD, the United Kingdom). None or a missing file: step 12's rule (typical values)
+WIND_TURBINE_RELATIONS_CSV = Path(__file__).resolve().parent / "data" / "wind_turbine_relations.csv"
+#wake losses in the wind model (wind_model.py, wind_farms.py; step 13): "jensen" (Jensen/Katic wakes
+#per farm, as the NVE runs of the NO-reservoir study) or "none" (step 12). weather_energy_monthly.py
+#--wind-wakes overrides it.
+WIND_WAKES: str = "jensen"
+#per-farm wind series per month (internal, not released: they hold register-derived per-farm values,
+#ENS among them, that must not be redistributed): {output root}/per-farm-series/{year}/
+#{mm}_{year}_wind_farms.nc (step 13). weather_energy_monthly.py --no-farm-series turns it off.
+WIND_FARM_SERIES: bool = True
 #(REPD is used for UK wind; "repd" as the UK's PV source is registered but off: GEM scaled to DESNZ
 #is closer; see the docs)
 PV_FLEET_SOURCES: dict[str, str] = {"Germany": "mastr"}
@@ -185,10 +213,12 @@ PV_DISTRIBUTED_METHOD: dict[str, str] = {
     "Montenegro": "official_residual", "North Macedonia": "official_residual",
     # step 6: Terna's all-PV series (rooftop included) replaces the series without rooftop PV
     "Italy": "official_residual",
-    # constant_scale, with the reason (docs): official series without rooftop PV, too short or broken,
-    # or no utility PV to carry the distributed profile (Kosovo, Moldova)
-    "Kosovo": "constant_scale", "Luxembourg": "constant_scale",
-    "Moldova": "constant_scale", "Netherlands": "constant_scale", "Romania": "constant_scale",
+    # step 13 addendum: with the population profile (PV_DISTRIBUTED_PROFILE) distributed PV no longer
+    # needs utility PV to carry it. Kosovo and Moldova (no utility PV in operation) and Luxembourg (45
+    # undated farms, so no utility PV in any month) take their PV from Eurostat (and ILR for 2025).
+    "Kosovo": "official_residual", "Luxembourg": "official_residual", "Moldova": "official_residual",
+    # constant_scale, with the reason (docs): official series without rooftop PV, too short or broken
+    "Netherlands": "constant_scale", "Romania": "constant_scale",
     "Ukraine": "constant_scale", "Åland Islands": "constant_scale",
 }
 #official series per "official_residual" country: the sources taken from the official PV table
@@ -246,44 +276,95 @@ PV_DISTRIBUTED_SERIES: dict[str, dict] = {
     "Bosnia and Herzegovina": {"sources": _nat("DERK"), "rating": "MWac"},
     "Montenegro": {"sources": _nat("Ministry of Energy and Mining (ME)"), "rating": "MWac"},
     "North Macedonia": {"sources": _nat("RKE"), "rating": "MWac"},
+    # step 13 addendum (Eurostat's zeros of 2018-2020 for Luxembourg are marked "not used in QA", so
+    # those years are linear between 2017 and 2021; ILR's end-2025 figure, basis not stated, as MWac)
+    "Luxembourg": {"sources": ["ILR"] + _ES, "rating": "MWac"},
+    "Kosovo": {"sources": _ES, "rating": "MWac"},
+    "Moldova": {"sources": _ES, "rating": "MWac"},
 }
 #constant_scale countries scaled like for like after the TZ drop: compute the distributed scale from
 #the utility capacity before the drop (raw MW), so that their distributed PV in MWac-equivalent stays
 #at its value before the drop (step 5b). False: the scale from the scaled raw MW (step 4c).
 PV_CONSTANT_SCALE_PRE_TZ: bool = True
+#step 13 addendum: the profile and place of distributed PV (pv_rooftop.py). "population": a fixed
+#south-facing system at the population-weighted centroids of boxes of PV_DISTRIBUTED_PROFILE_DEG
+#degrees (WorldPop 2026), the same population weights as the grid; the zones of DK, NO and SE share
+#their country's distributed PV by population. "utility": the 2025 utility fleet's profile and the
+#zones' utility shares (v1.2.0 to step 13; for tests and comparisons).
+PV_DISTRIBUTED_PROFILE: str = "population"
+PV_DISTRIBUTED_PROFILE_DEG: float = 0.5
+#step 14 (Emil's decision): the tilt of the distributed (rooftop) PV system, in degrees, facing the
+#equator (pv_rooftop; functions.estimate_power_final surface_tilt). An ASSUMPTION: no open dataset of
+#rooftop tilts in Europe was found. None: |lat| - 5, the tilt of the fixed utility farms (step 13).
+PV_ROOFTOP_TILT_DEG: float | None = 35.0
+#step 14: global horizontal irradiance above 0 and below 10 W/m2 is set to 0 ("zero", as the paper
+#says: values below 10 W/m2 are filtered out); "raise" raises it to 10 W/m2 (to step 13)
+PV_MIN_IRR_RULE: str = "zero"
+#step 14 (Emil's decision): the model of GEM's "Solar Thermal" rows (58 rows, 2.44 GW in operation in
+#December 2025: Spain 2 410 MW, Italy 10, France 9.9, Denmark 5.5).
+#"csp" (default): functions.estimate_csp_power_final (DNI / 900 W/m2 x capacity, the paper's Fig. 1),
+#and the rows leave the utility PV U(t) of the official residual (official PV series such as REE's
+#"Solar fotovoltaica" have no solar thermal). The model has NO thermal storage: no output after
+#sunset, while most Spanish plants have several hours of storage. "pv": the PV model, like every
+#other row (to step 13)
+PV_SOLAR_THERMAL_MODEL: str = "csp"
+#step 15 (Emil's decision): the CSP model takes the DNI on the aperture of a parabolic trough with a
+#horizontal north-south axis, DNI x cos(theta) with cos(theta) = sqrt(1 - (sin(zenith) cos(azimuth))^2),
+#before dividing by 900 W/m2; no other loss factor. GEM gives no receiver type ("Solar Thermal" for
+#every row), so the power towers are named here by GEM phase ID and get no factor (their heliostats
+#track in two axes): PS10 G100000828037, PS20 G100000828038, Gemasolar G100000827735 (Spain's only
+#towers). Every other solar-thermal row (troughs, and the few linear Fresnel plants, whose mirror
+#lines also run north-south) gets the factor
+CSP_TOWER_IDS: tuple[str, ...] = ("G100000828037", "G100000828038", "G100000827735")
+#step 14 (Emil's decision): the default mounting rule makes a farm of more than 50 MW started from 2019
+#a single-axis tracker only south of this latitude (degrees N); further north such farms are fixed-tilt
+#unless the register itself lists tracking. 47 N is an ASSUMPTION (no register of mounting types for
+#most countries). None: everywhere (to step 13). Tried: 47 and 50 (docs/fleet_sources.md, step 14)
+PV_TRACKING_MAX_LAT: float | None = 47.0
+#step 15 (Emil's decision): the day ("MM-DD") on which a wind or PV row with only a start year (no
+#Start date) starts; to step 14 "01-01", which put each year's new farms in from January. Rows with a
+#full start date are unchanged, and so are the year-end fleets and the fleet of December 2025
+#(wind_fleet.operating_period)
+FLEET_YEAR_ONLY_START: str = "07-01"
+#step 15: the last day of a row with only a retired year (no End date); "06-30" was measured and is
+#reported in docs/fleet_sources.md (step 15); the default stays the end of the year
+FLEET_YEAR_ONLY_END: str = "12-31"
 
 #downloaded national registers and official totals: <country code or group>/<source>/<YYYY-MM-DD>/
 #with a MANIFEST.json (scripts/fetch_util.py); see docs/fleet_sources.md
 FLEET_REGISTER_DIR = DATA_ROOT / "fleet_registers"
 
+#Step 14: every *_SNAPSHOT below is pinned to the snapshot the 1.3.0 run uses, so a new download during
+#the run cannot change the fleet half way (None reads the latest snapshot). The dates read are
+#recorded in every month file (provenance.py, attribute cerfres_snapshots).
 #Marktstammdatenregister snapshots (scripts/fetch_mastr.py). fleet_mastr.py reads the latest
 #<YYYY-MM-DD>/derived/ with a DERIVED.json, or MASTR_SNAPSHOT if set (e.g. "2026-12-05").
 MASTR_DIR = FLEET_REGISTER_DIR / "DE" / "mastr"
-MASTR_SNAPSHOT: str | None = None
+MASTR_SNAPSHOT: str | None = "2026-12-05"
 
 #France: Géorisques éolien terrestre and the ODRÉ register (scripts/fetch_fr_registers.py).
 #fleet_georisques.py reads the latest converted snapshot of each, or the date if set.
 GEORISQUES_DIR = FLEET_REGISTER_DIR / "FR" / "georisques"
-GEORISQUES_SNAPSHOT: str | None = None
+GEORISQUES_SNAPSHOT: str | None = "2026-12-05"
 ODRE_DIR = FLEET_REGISTER_DIR / "FR" / "odre"
-ODRE_SNAPSHOT: str | None = None
+ODRE_SNAPSHOT: str | None = "2026-12-05"
 
 #United Kingdom: Renewable Energy Planning Database (scripts/fetch_uk_registers.py), fleet_repd.py
 REPD_DIR = FLEET_REGISTER_DIR / "UK" / "repd"
-REPD_SNAPSHOT: str | None = None
+REPD_SNAPSHOT: str | None = "2026-12-05"
 
 #Sweden: Vindbrukskollen turbines (scripts/fetch_se_registers.py), fleet_vbk.py
 VBK_DIR = FLEET_REGISTER_DIR / "SE" / "vbk"
-VBK_SNAPSHOT: str | None = None
+VBK_SNAPSHOT: str | None = "2026-12-05"
 
 #Denmark: ENS Stamdataregister for vindkraftanlæg (scripts/fetch_dk_registers.py), fleet_ens.py.
 #Used for capacities and checks only: not redistributed (fleet_sources.published_*)
 ENS_DIR = FLEET_REGISTER_DIR / "DK" / "ens"
-ENS_SNAPSHOT: str | None = None
+ENS_SNAPSHOT: str | None = "2026-12-05"
 
 #Norway: NVE wind power API and Vindkraft2 map service (scripts/fetch_no_registers.py), fleet_nve.py
 NVE_DIR = FLEET_REGISTER_DIR / "NO" / "nve"
-NVE_SNAPSHOT: str | None = None
+NVE_SNAPSHOT: str | None = "2026-12-05"
 
 #repository data: official installed capacity per country (and zone) and year, from
 #scripts/fetch_official_capacity.py, FILTERED: only the rows with Redistributable = yes (step 9). The
@@ -299,7 +380,8 @@ OFFICIAL_PV_CAPACITY_CSV = Path(__file__).resolve().parent / "data" / "official_
 #named by OFFICIAL_CAPACITY_FULL_ENV overrides the folder: a root of dated folders, or one dated folder.
 OFFICIAL_CAPACITY_FULL_ENV = "CERFRES_OFFICIAL_FULL_DIR"
 OFFICIAL_CAPACITY_FULL_DIR = FLEET_REGISTER_DIR / "official_capacity" / "tables"
-OFFICIAL_CAPACITY_FULL_DATE: str | None = None
+OFFICIAL_CAPACITY_FULL_DATE: str | None = "2026-12-19"   # step 15: pinned (None: the latest); 2026-12-07
+#plus AGEE-Stat's German onshore wind 1990-1999 (the only difference; the 2026-12-07 folder is kept)
 #hand-entered values of withheld rows (MAVIR's and SEAI's end-2025 PV, with the parts in their Note),
 #outside git like the full tables; read by scripts/fetch_official_capacity.py (NATIONAL_PV_WITHHELD)
 OFFICIAL_WITHHELD_INPUTS_CSV = OFFICIAL_CAPACITY_FULL_DIR / "inputs" / "national_pv_withheld.csv"

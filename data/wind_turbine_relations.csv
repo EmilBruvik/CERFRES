@@ -1,0 +1,19 @@
+Bucket,Target,Predictor,First year,Last year,Intercept,Slope,Rows,MW,Countries,Residual sd (log)
+onshore,rotor diameter (m),rating (kW),,2000,0.841636,0.458803,6747,5982,DE DK FR SE,0.0511
+onshore,rotor diameter (m),rating (kW),2001,2005,0.874459,0.458803,4718,12805,DE DK FR NO SE,0.0842
+onshore,rotor diameter (m),rating (kW),2006,2010,0.909295,0.458803,3242,14555,DE DK FR NO SE,0.1073
+onshore,rotor diameter (m),rating (kW),2011,2015,0.96983,0.458803,4427,24852,DE DK FR NO SE,0.1168
+onshore,rotor diameter (m),rating (kW),2016,2018,1.045648,0.458803,3047,19814,DE DK FR NO SE,0.1055
+onshore,rotor diameter (m),rating (kW),2019,2021,1.082707,0.458803,1160,16156,DE DK FR NO SE,0.0856
+onshore,rotor diameter (m),rating (kW),2022,,1.078819,0.458803,3092,31763,DE DK FR NO SE,0.0664
+onshore,hub height (m),rotor diameter (m),,2000,1.011248,0.769028,6747,5982,DE DK FR SE,0.1773
+onshore,hub height (m),rotor diameter (m),2001,2005,1.12108,0.769028,4718,12805,DE DK FR NO SE,0.1868
+onshore,hub height (m),rotor diameter (m),2006,2010,1.103989,0.769028,3242,14555,DE DK FR NO SE,0.1913
+onshore,hub height (m),rotor diameter (m),2011,2015,1.14964,0.769028,4427,24852,DE DK FR NO SE,0.2022
+onshore,hub height (m),rotor diameter (m),2016,2018,1.11804,0.769028,3047,19814,DE DK FR NO SE,0.1979
+onshore,hub height (m),rotor diameter (m),2019,2021,1.010537,0.769028,1160,16156,DE DK FR NO SE,0.1925
+onshore,hub height (m),rotor diameter (m),2022,,1.041236,0.769028,3092,31763,DE DK FR NO SE,0.1807
+offshore,rotor diameter (m),rating (kW),,2019,0.735986,0.485233,237,9359,DE DK NO,0.0702
+offshore,rotor diameter (m),rating (kW),2020,,0.764273,0.485233,118,5863,DE DK NO,0.0398
+offshore,hub height (m),rotor diameter (m),,2019,0.813337,0.763831,237,9359,DE DK NO,0.0636
+offshore,hub height (m),rotor diameter (m),2020,,0.804765,0.763831,118,5863,DE DK NO,0.0561

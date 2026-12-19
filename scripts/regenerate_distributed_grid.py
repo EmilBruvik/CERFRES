@@ -296,6 +296,12 @@ def main() -> None:
     parser.add_argument("--complevel", type=int, default=4)
     args = parser.parse_args()
 
+    import config
+    if getattr(config, "PV_DISTRIBUTED_PROFILE", "utility") != "utility":
+        # step 13 addendum: the population profile gives each cell its own box's profile from the
+        # weather, so the distributed grid no longer follows from pv_power_mw_2025 alone
+        raise SystemExit("regenerate_distributed_grid.py needs config.PV_DISTRIBUTED_PROFILE = 'utility' "
+                         f"(it is {config.PV_DISTRIBUTED_PROFILE!r}); rerun the months instead")
     if args.source_root.resolve() == args.target_root.resolve():
         raise ValueError("--target-root must differ from --source-root")
 

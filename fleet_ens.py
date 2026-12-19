@@ -22,11 +22,19 @@ Turbines
   (reported; in the 2026-12-05 files mostly household turbines of a few kW without coordinates).
 - Placement: "HAV" -> "Offshore hard mount", "LAND" -> "Onshore". Turbines without a placement
   and with coordinates are onshore.
+- Coordinates (step 14): an onshore turbine more than FAR_KM from the capacity-weighted median of its
+  municipality's onshore turbines (municipalities with at least MIN_KOMMUNE turbines) and more than
+  ISOLATED_KM from every other onshore turbine of the register is a coordinate error (such as an
+  onshore turbine of a Zealand municipality placed in the North Sea): it is moved to that median
+  (column coord_fix of the turbine report). Turbines far from their municipality but
+  among other turbines are kept: the test field at Østerild holds turbines registered to the
+  makers' municipalities (Ikast-Brande, Aarhus).
 
 Phases (wind_phases)
 --------------------
 Turbines are grouped when they share the site (Parknummer, in the current file; where missing,
-the municipality), placement, connection year, deregistration date and model (maker + type; where
+the municipality), placement, connection month (fleet_mastr.WIND_PHASE_PERIOD; the year before
+step 12), deregistration date and model (maker + type; where
 both are unknown, "kW rotor"), then split where a group spans more than MAX_SPAN_KM
 (fleet_mastr.assign_phases). Per phase: capacity = sum; coordinates, hub height, rotor diameter =
 capacity-weighted means; Start date = first connection; GEM phase ID "ENS:<GSRN of the first
@@ -50,6 +58,11 @@ DERIVED = "derived"
 MARKER = "DERIVED.json"
 MAX_SPAN_KM = 10.0
 PLACEMENT = {"HAV": "Offshore hard mount", "LAND": "Onshore"}
+#step 14: onshore coordinate errors (prepare, fix_coordinates)
+FAR_KM = 50.0
+ISOLATED_KM = 20.0
+MIN_KOMMUNE = 3
+COORD_FIX = "moved to the municipality's median (isolated, far from the municipality)"
 
 
 # ------------------------------------------------------------------------------------ snapshot
@@ -120,15 +133,61 @@ def prepare(t: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         hit = reason.isna() & cond.fillna(False).to_numpy()
         reason[hit] = label
     u["reason"] = reason
-    return u[reason.isna()].copy(), u
+    u["coord_fix"] = None
+    kept = u[reason.isna()].copy()
+    fix = fix_coordinates(kept)
+    if len(fix):
+        kept.loc[fix.index, ["lat", "lon"]] = fix[["lat", "lon"]].to_numpy()
+        kept.loc[fix.index, "coord_fix"] = COORD_FIX
+        u.loc[fix.index, "coord_fix"] = COORD_FIX
+    return kept, u
 
 
-def wind_phases(t: pd.DataFrame, label: str = LABEL, max_km: float = MAX_SPAN_KM) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """(standard wind table, one row per phase; turbine report with reasons and phase IDs)."""
-    from fleet_mastr import _mode, _wmean, assign_phases
+def _hav_km(lat1, lon1, lat2, lon2):
+    lat1, lon1, lat2, lon2 = (np.radians(np.asarray(x, dtype=float)) for x in (lat1, lon1, lat2, lon2))
+    a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+    return 6371.0 * 2 * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0)))
+
+
+def _wmedian(v: np.ndarray, w: np.ndarray) -> float:
+    o = np.argsort(v)
+    c = np.cumsum(w[o])
+    return float(v[o][np.searchsorted(c, c[-1] / 2.0)])
+
+
+def fix_coordinates(u: pd.DataFrame, far_km: float = FAR_KM, isolated_km: float = ISOLATED_KM,
+                    min_kommune: int = MIN_KOMMUNE) -> pd.DataFrame:
+    """New lat, lon (index of u) of the onshore turbines whose coordinates are taken as errors: more
+    than far_km from the capacity-weighted median of the onshore turbines of their municipality
+    (with at least min_kommune of them) and more than isolated_km from every other onshore turbine.
+    The other far turbines of the same municipality do not count as neighbours (two turbines at the
+    same wrong point). They get that median. u: prepare's columns (lat, lon, mw, kommune, offshore)."""
+    on = u[~u["offshore"].astype(bool) & u["lat"].notna() & u["lon"].notna() & u["kommune"].notna()]
+    out = []
+    for _, g in on.groupby("kommune"):
+        if len(g) < min_kommune:
+            continue
+        w = g["mw"].to_numpy(dtype=float)
+        mlat, mlon = _wmedian(g["lat"].to_numpy(dtype=float), w), _wmedian(g["lon"].to_numpy(dtype=float), w)
+        far = g[_hav_km(g["lat"], g["lon"], mlat, mlon) > far_km]
+        others = on.drop(index=far.index)
+        for i, r in far.iterrows():
+            if len(others) and _hav_km(r["lat"], r["lon"], others["lat"], others["lon"]).min() <= isolated_km:
+                continue
+            out.append((i, mlat, mlon))
+    return pd.DataFrame([(a, b) for _, a, b in out], index=[i for i, _, _ in out], columns=["lat", "lon"])
+
+
+def wind_phases(t: pd.DataFrame, label: str = LABEL, max_km: float = MAX_SPAN_KM,
+                period: str | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(standard wind table, one row per phase; turbine report with reasons and phase IDs).
+    period: connection period of a phase, "month" or "year" (default fleet_mastr.wind_phase_period())."""
+    from fleet_mastr import _mode, _wmean, assign_phases, wind_phase_period
 
     units, report = prepare(t)
-    units["phase"] = assign_phases(units, by_name=False, extra=["placement", "model_key"], max_km=max_km)
+    period = wind_phase_period() if period is None else period
+    units["phase"] = assign_phases(units, by_name=False, extra=["placement", "model_key"], max_km=max_km,
+                                   period=period)
     rows = []
     for _, g in units.sort_values(["start", "id"]).groupby("phase", sort=False):
         first = g.iloc[0]

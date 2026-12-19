@@ -28,7 +28,8 @@ Wind phases (wind_phases)
 -------------------------
 Turbines are grouped when they share: the Lokation (LokationMaStRNummer; where it is missing,
 the wind park name, NameWindpark; where both are missing the unit stands alone), onshore or
-offshore, the commissioning year, the end (date and kind; or none), and manufacturer and type.
+offshore, the commissioning month (WIND_PHASE_PERIOD; the year before step 12), the end (date and
+kind; or none), and manufacturer and type.
 A group that spans more than MAX_SPAN_KM is split by k-means (k = 2, 3, ... until every part
 spans at most MAX_SPAN_KM). Per phase: capacity = sum of Bruttoleistung; coordinates, hub height
 and rotor diameter = capacity-weighted means; Start date = earliest commissioning date; End date
@@ -41,7 +42,7 @@ PV (pv_plants, pv_distributed)
 ------------------------------
 Utility PV: ground-mounted units (ArtDerSolaranlage in GROUND_MOUNTED) grouped into plants by
 Lokation (where missing, the solar park name NameDesSolarparks; else the unit alone),
-commissioning year and end, split above MAX_SPAN_KM like wind, and kept
+commissioning year (not month: PV is unchanged by step 12) and end, split above MAX_SPAN_KM like wind, and kept
 where the plant has at least PV_UTILITY_THRESHOLD_MW (MWp): the smallest German phase in GEM's
 solar tracker is 1.0 MW. Capacity (MW) is MWp ("MWp/dc", as GEM's German rows); Capacity (MWac)
 is the net rating (Nettonennleistung: the smaller of module and inverter power; where missing,
@@ -311,16 +312,40 @@ def split_by_distance(lat, lon, max_km: float = MAX_SPAN_KM) -> np.ndarray:
     return np.arange(n)
 
 
-def group_keys(units: pd.DataFrame, by_name: bool, extra: list[str]) -> pd.Series:
+#commissioning period that wind turbines are grouped by (step 12): "month", so that each turbine
+#counts from its own commissioning month. With "year" (v1.3.0), all turbines of a farm commissioned
+#in one year formed one phase that counted from the first one's date: Global Tech I's 2015 turbines
+#(70, of 80) all from 6 January 2015, although they were commissioned until July. PV plants are
+#still grouped by year (split_pv).
+WIND_PHASE_PERIODS = ("month", "year")
+
+
+def wind_phase_period() -> str:
+    """config.WIND_PHASE_PERIOD if set ("month" or "year"), else "month"."""
+    try:
+        import config
+        period = getattr(config, "WIND_PHASE_PERIOD", "month")
+    except ImportError:  # pragma: no cover
+        period = "month"
+    if period not in WIND_PHASE_PERIODS:
+        raise ValueError(f"WIND_PHASE_PERIOD must be one of {WIND_PHASE_PERIODS}, got {period!r}")
+    return period
+
+
+def group_keys(units: pd.DataFrame, by_name: bool, extra: list[str], period: str = "year") -> pd.Series:
     """Group key per unit: location (Lokation, else park name if by_name, else the unit itself),
-    commissioning year, end date and kind, and the extra columns."""
+    commissioning year (period "year") or month ("month"), end date and kind, and the extra columns."""
+    if period not in WIND_PHASE_PERIODS:
+        raise ValueError(f"period must be one of {WIND_PHASE_PERIODS}, got {period!r}")
     loc = units["lokation"].copy()
     if by_name:
         name = units["park"].map(lambda v: "NAME:" + v.lower() if isinstance(v, str) else None)
         loc = loc.where(loc.notna(), name)
     loc = loc.where(loc.notna(), "UNIT:" + units["id"].astype(str))
+    when = (units["start"].dt.strftime("%Y-%m").fillna("<NA>") if period == "month"
+            else units["start"].dt.year.astype("Int64").astype(str))
     parts = [loc.astype(str),
-             units["start"].dt.year.astype("Int64").astype(str),
+             when,
              units["end"].dt.strftime("%Y-%m-%d").fillna("-"),
              units["end_kind"].fillna("-").astype(str)]
     parts += [units[c].fillna("").astype(str) for c in extra]
@@ -330,9 +355,11 @@ def group_keys(units: pd.DataFrame, by_name: bool, extra: list[str]) -> pd.Serie
     return key
 
 
-def assign_phases(units: pd.DataFrame, by_name: bool, extra: list[str], max_km: float = MAX_SPAN_KM) -> pd.Series:
-    """Phase number per unit: group by group_keys, then split groups wider than max_km."""
-    key = group_keys(units, by_name, extra)
+def assign_phases(units: pd.DataFrame, by_name: bool, extra: list[str], max_km: float = MAX_SPAN_KM,
+                  period: str = "year") -> pd.Series:
+    """Phase number per unit: group by group_keys (commissioning year or month: period), then split
+    groups wider than max_km."""
+    key = group_keys(units, by_name, extra, period)
     phase = pd.Series(-1, index=units.index, dtype=np.int64)
     next_id = 0
     for _, idx in key.groupby(key, sort=True).groups.items():
@@ -379,10 +406,13 @@ def wind_units(raw: pd.DataFrame, temporary: str = TEMPORARY_SHUTDOWN) -> tuple[
 
 
 def wind_phases(raw: pd.DataFrame, label: str, temporary: str = TEMPORARY_SHUTDOWN,
-                max_km: float = MAX_SPAN_KM) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """(standard wind table, one row per phase; unit report from prepare_units with phase IDs)."""
+                max_km: float = MAX_SPAN_KM, period: str | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(standard wind table, one row per phase; unit report from prepare_units with phase IDs).
+    period: commissioning period of a phase, "month" or "year" (default wind_phase_period())."""
     units, report = wind_units(raw, temporary)
-    units["phase"] = assign_phases(units, by_name=True, extra=["offshore", "maker", "type"], max_km=max_km)
+    period = wind_phase_period() if period is None else period
+    units["phase"] = assign_phases(units, by_name=True, extra=["offshore", "maker", "type"], max_km=max_km,
+                                   period=period)
     rows = []
     for _, g in units.sort_values(["start", "id"]).groupby("phase", sort=False):
         first = g.iloc[0]
@@ -570,11 +600,13 @@ def pv_units(path: str | Path | None = None) -> tuple[pd.DataFrame, pd.DataFrame
 
 def history():
     """Synthetic retired onshore farms before MaStR (2019): the gap to Energy-Charts (from 2002;
-    AGEE-Stat for 2000-2001), see synthetic_history.py."""
+    AGEE-Stat for 1990-2001, the years before 2000 from step 15; the fit follows the gap before its
+    peak as well, pre_peak "gap"), see synthetic_history.py."""
     import synthetic_history
     return synthetic_history.SyntheticHistory(
         country=COUNTRY, area="DE", id_prefix="SYNTH_DE:", label="Synthetic: MaStR gap to Energy-Charts",
-        official_sources=("Energy-Charts", "AGEE-Stat"), last_year=REGISTER_START_YEAR)
+        official_sources=("Energy-Charts", "AGEE-Stat"), last_year=REGISTER_START_YEAR,
+        pre_peak="gap")   # step 15: the years before the peak follow the gap (AGEE-Stat 1990-1999)
 
 
 REGISTER_START_YEAR = 2019   # MaStR: every unit in operation on 31 January 2019 had to be registered

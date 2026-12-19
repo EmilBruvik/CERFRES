@@ -1074,8 +1074,12 @@ def apply(
     timing: Mapping[str, str] | None = None,
     placement: Mapping[str, Mapping] | None = None,
     cells: Mapping[str, pd.DataFrame] | None = None,
+    hold: Callable[[pd.DataFrame], np.ndarray] | None = None,
 ) -> pd.DataFrame:
     """Drop the TZ rows of every country and scale each country that lost some (module docstring).
+    hold(rows) (step 14): a mask of a country's remaining rows that stay out of the scaling: kept
+    as they are with multiplier 1 and in none of its sums (the solar-thermal rows under the CSP
+    model, pv_distributed.csp_mask: the PV targets hold no solar thermal).
     Returns a new table (fresh index) with KEY_COL and REGION_COL and the Scaling in
     attrs['pv_scaling']. statuses_of(country): the PV statuses that count (empty: PV not
     modelled, so the country is only dropped).
@@ -1104,11 +1108,19 @@ def apply(
     keys, factors, f25, tables, info_rows = [], [], [], [], []
     for country in sorted(set(dropped["Country/Area"])):
         rows = kept[kept["Country/Area"] == country]
+        held = np.zeros(len(rows), dtype=bool) if hold is None else np.asarray(hold(rows), dtype=bool)
+        if held.any():
+            parts.append(rows[held])
+            if verbose:
+                print(f"pv TZ {country}: {int(held.sum())} rows ({capacity(rows[held]).sum():.1f} MW) kept out of "
+                      "the scaling (multiplier 1)", flush=True)
+            rows = rows[~held]
         drop_c = dropped[dropped["Country/Area"] == country]
         statuses = tuple(statuses_of(country))
         mw = capacity(drop_c)
         d25 = wind_fleet.in_pv_fleet_2025(drop_c, statuses) if statuses else np.zeros(len(drop_c), bool)
         rec = {"Country": country, "TZ rows": len(drop_c), "TZ MW": float(mw.sum()),
+               "Rows kept out of the scaling": int(held.sum()),
                "TZ rows, 2025 fleet": int(d25.sum()), "TZ MW, 2025 fleet": float(mw[d25].sum()),
                "Remaining rows": len(rows), "Remaining MW, 2025 fleet": float(
                    capacity(rows)[wind_fleet.in_pv_fleet_2025(rows, statuses)].sum()) if statuses else 0.0}

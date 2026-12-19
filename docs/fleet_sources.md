@@ -78,7 +78,7 @@ download of each register and the page is recorded then.
 
 | Source | Country | Decision |
 |---|---|---|
-| AGEE-Stat (UBA), "Zeitreihen zur Entwicklung der erneuerbaren Energien in Deutschland" | DE | **CC BY 4.0.** Attribution: "Umweltbundesamt (UBA), AGEE-Stat, CC BY 4.0". Used for Germany's onshore wind at the end of 2000 and 2001 (6 097 and 8 738 MW); the values are unchanged. |
+| AGEE-Stat (UBA), "Zeitreihen zur Entwicklung der erneuerbaren Energien in Deutschland" | DE | **CC BY 4.0.** Attribution: "Umweltbundesamt (UBA), AGEE-Stat, CC BY 4.0". Used for Germany's onshore wind at the end of 2000 and 2001 (6 097 and 8 738 MW), and from step 15 of 1990–1999; the values are unchanged. |
 | ANRE lists of plants accredited for green certificates (2013–2022) | RO | **Used, cited** (no longer check only). Citation: ANRE, *Lista operatorilor economici acreditați și a centralelor electrice acreditate pentru aplicarea sistemului de promovare prin certificate verzi*, with the list's date and URL (for example the list of 28.08.2013, https://anre.ro/wp-content/uploads/2023/03/13-12-14-01-06-09Lista_Prod_E-SRE__acreditati_centrale__28.08.2013.pdf). anre.ro still states no licence, so the PDFs and the hand transcription are not redistributed. Source of six start years and one capacity ([Romania](#romania-review)). |
 | Renewables Finland turbine list | FI | **Stays unused.** (The yearly national total from its PDF stays in the official-totals table as one published figure.) |
 | Official-totals tables (`data/official_wind_capacity.csv`, `data/official_pv_capacity.csv`) | all | **May be published**, and are part of the Zenodo release from 1.3.0, with `data/official_capacity_README.md` (columns, conventions, attribution per source). From step 6c without the rows marked `Redistributable` = no (below). |
@@ -169,7 +169,7 @@ compares the fleet with them (see the CHANGELOG and its output folder).
 | ENS Energistatistik 2025 (sheet Vindkapacitet) | `DK/ens_energistatistik/2026-12-05/` | Not stated | Denmark on/offshore from 1990. This is the statistics workbook, not the turbine register. |
 | DESNZ Energy Trends ET 6.1 (Annual sheet) | `UK/desnz_et61/2026-12-05/` | OGL v3.0 | UK on/offshore. |
 | Litgrid installed capacity since 2015 | `LT/litgrid/2026-12-05/` | Not stated; redistributable as aggregated statistics (Emil, 5 December 2026) | Lithuania, Q4 values. |
-| AGEE-Stat (UBA), "Zeitreihen zur Entwicklung der erneuerbaren Energien in Deutschland", Table 4 | `DE/agee_stat/2026-12-05/` (edition September 2026) | CC BY 4.0 (Emil, 6 December 2026); attribution "Umweltbundesamt (UBA), AGEE-Stat, CC BY 4.0" | Germany onshore and offshore at the end of 2000 and 2001 only (before Energy-Charts), for the synthetic history (`AGEE_WIND_DE`, checked against the file). Values unchanged by the licence decision. |
+| AGEE-Stat (UBA), "Zeitreihen zur Entwicklung der erneuerbaren Energien in Deutschland", Table 4 | `DE/agee_stat/2026-12-05/` (edition September 2026) | CC BY 4.0 (Emil, 6 December 2026); attribution "Umweltbundesamt (UBA), AGEE-Stat, CC BY 4.0" | Germany onshore and offshore at the end of 1990–2001 (before Energy-Charts; 1990–1999 from step 15), for the synthetic history (`AGEE_WIND_DE`, checked against the file). Values unchanged by the licence decision. |
 | ENTSO-E Transparency Platform API, installed capacity per production type (14.1.A; documentType A68, processType A33) | `official_capacity/entsoe_api/2026-12-06/` (one XML per zone and year, 2015–2026; "no data" answers kept) | ENTSO-E Transparency Platform Terms and Conditions (2018), clause 5: reuse with the ENTSO-E Transparency Platform named as the source, in good faith, without implying endorsement, respecting the primary owners' copyright; ENTSO-E's list of data free for reuse was not reachable, so whether 14.1.A is on it is **not confirmed** | Wind onshore (B19), offshore (B18) and solar (B16) per bidding zone (`ENTSOE_ZONES`; Area = SE1, NO2, DK1, IT-North, DE-LU, ...; the country code where zone and country coincide). Source "ENTSO-E Transparency, A68". **As of 1 January** of the labelled year (see below). Ranked last, so zone and country rows never replace another source's value. Step 5c; compared with the fleet by `scripts/zone_totals_qa.py`. Coverage (6 December 2026): the seven Italian zones answer "no data" in every year, so Italy is fetched as a whole (Area IT); Switzerland and Moldova give no wind or solar; SE1–SE4 only 2026; GB 2015–2021 and IE-SEM to 2024; NO5 to 2020; the Western Balkans, Kosovo and Ukraine only some years. 413 wind and 318 PV rows. |
 | Eurostat nrg_inf_epcrw (net maximum capacity, `CAP_NET_ELC`), dissemination API, JSON-stat | `official_capacity/eurostat/2026-12-05/` (Romania only) | CC BY 4.0 (https://ec.europa.eu/eurostat/about-us/policies/copyright) | Romania's wind (RA300; onshore RA310 from 2017) and PV (RA420), year-end, 2008–2024. Ranked after ENTSO-E (`wind_fleet.SOURCE_RANK`), so it is preferred only where the others have no value (2008–2009). Eurostat gives 0 for missing data (wind 2023; PV 2008–2019 and 2023): every zero is marked "not used in QA". Its wind values for 2013–2015 are well above ENTSO-E's and Energy-Charts' (2014: 3 244 MW, 10–12 % above both). |
 | Eurostat nrg_inf_epcrw, PV only (RA420; total and its AC / DC parts) | `official_capacity/eurostat/2026-12-06/` (35 countries: `EUROSTAT_PV_COUNTRIES`) | CC BY 4.0 | PV of every other modelled country Eurostat covers (not Switzerland), year-end 2008–2024 (2020 for Ukraine, 2019 for the UK), all installations (rooftop included); the Note gives the year's basis (AC, DC or not stated). Ranked last; zeros (missing data, e.g. Denmark 2014–2017 and 2019, Luxembourg 2018–2020) are "not used in QA". Step 5b: the official series of the distributed PV ([Distributed PV](#distributed-pv)). |
@@ -372,8 +372,9 @@ commissioned in 2026 (wind 1 103 units, 7 204 MW); they are outside the 2025 fle
 **Wind decisions** (`fleet_mastr.py` docstring):
 
 - Phases: turbines share a phase when they share the Lokation (else the wind park name, case
-  insensitive; else the unit stands alone), onshore/offshore, commissioning year, end (date and
-  kind) and maker and type. Groups wider than 10 km are split by k-means. Capacity = sum of
+  insensitive; else the unit stands alone), onshore/offshore, commissioning month (year before
+  step 12, `config.WIND_PHASE_PERIOD`; see [Step 12](#step-12-turbine-data-in-the-wind-model)), end
+  (date and kind) and maker and type. Groups wider than 10 km are split by k-means. Capacity = sum of
   Bruttoleistung; coordinates, hub height and rotor diameter capacity-weighted; Start date = earliest
   commissioning; End date = the common end; Turbine model = "Hersteller Typenbezeichnung"; ID
   `MASTR:<first unit>`. 17 083 phases (14 747 in operation at the end of 2025) against GEM's 2 693
@@ -387,7 +388,8 @@ commissioned in 2026 (wind 1 103 units, 7 204 MW); they are outside the 2025 fle
   coordinates outside Germany's box that a lat/lon swap does not fix (4 units, 9.8 MW); units without
   capacity or commissioning date (none in this snapshot apart from planned units). All units have
   Land = Deutschland.
-- The power model uses only position, capacity, commissioning year and on/offshore, so the phase
+- (Step 12 groups by month: 20 479 German rows in the loaded wind fleet against 17 378 by year, and
+  the model now also uses hub height and rotor diameter.) The power model used only position, capacity, commissioning year and on/offshore, so the phase
   count only costs runtime: the WindCalculator loop goes from 18 148 to 30 828 rows per month in
   December 2025 (×1.70 over all countries; Germany 2 090 → 14 770). A coarser grouping by 0.05° cell,
   commissioning year, end and on/offshore would give 13 403 phases (11 513 in the 2025 fleet), with a
@@ -451,7 +453,9 @@ GEM's German rows retired before 2019 hold only 448 MW. `synthetic_history.py` a
 retired farms that close the gap; the method is generic (`FleetSource.history`, a
 `SyntheticHistory`), so another register (France before 2022) can use it.
 
-- **Gap.** G(y) = official onshore on 31 December − MaStR onshore in operation that day, 2000–2019.
+- **Gap.** G(y) = official onshore on 31 December − MaStR onshore in operation that day, 2000–2019
+  (from step 15 1990–2019, with AGEE-Stat's 1990–1999; the fit and result below are step 8's, the
+  step 15 fit is in "German wind 1990–1999").
   Official: Energy-Charts (from 2002; CC BY 4.0), and AGEE-Stat for 2000–2001 (UBA, "Zeitreihen zur
   Entwicklung der erneuerbaren Energien in Deutschland", Table 4, edition September 2026: 6 097 and
   8 738 MW; its 2002 value equals Energy-Charts'). The file states no licence; UBA's terms of use
@@ -1101,7 +1105,8 @@ the step-4c TZ multiplier), converted to the series' rating. Rules:
 - **The 2025 fleet** (the `_2025` series and the grid): the same rule at December 2025 with the
   fleet's utility U25 (including undated operating rows): D25 = max(0, O(Dec 2025) − U25), or the
   held value. `select_pv_fleet`'s scale becomes 1 + D25 / U25 (MWac-eq), the same in every zone of
-  a country (zones share D by their 2025 utility). The as-built series add fleet_2025 × D(t) / U25
+  a country (zones share D by their 2025 utility; since the step 13 addendum by population, and D
+  takes a population profile, not the utility fleet's). The as-built series add fleet_2025 × D(t) / U25
   (`distributed_fraction`), as Germany's dated table does (step 2b), so the as-built and `_2025`
   totals agree in December 2025 up to undated utility rows (in the 2025 fleet, never as built).
 - **Grid**: distributed PV is spread by population (WorldPop 2026, 1 km, constrained, UN-adjusted,
@@ -1163,8 +1168,8 @@ country the sources are listed in order of preference; a positive value beats a 
 | United Kingdom | official_residual | DESNZ ET 6.1 | MWp/dc | DESNZ reports DC |
 | Albania, Bosnia and Herzegovina, Montenegro, North Macedonia | official_residual | Eurostat | MWac | Eurostat states AC from 2022; small |
 | Italy | official_residual (step 6) | Terna (2016–2025), Eurostat (2008–2015) | MWp/dc | Terna's gross PV is GSE's nominal (DC) capacity, rooftop included; Eurostat's Italian PV equals it in 2016–2020 (DC up to 2020). Terna's printed 2009–2015 values were revised later ("not used in QA"). Energy-Charts' and ENTSO-E's Italian PV follow plants of 1 MW and more. Terna's terms are not open (decision for Emil, [Italy](#italy-terna-and-gse-step-6)). Was constant_scale |
-| Kosovo, Moldova | constant_scale | – | – | Eurostat has values, but no utility PV is modelled (U25 = 0), so there is no profile to carry D |
-| Luxembourg | constant_scale | – | – | no utility PV modelled; Eurostat has zeros in 2018–2020 |
+| Kosovo, Moldova | official_residual (step 13 addendum) | Eurostat | MWac | before: constant_scale, since no utility PV is modelled (U25 = 0) to carry D. With the population profile ([Step 13 addendum](#step-13-addendum-pv-known-issues-per-row-pv-series-turbine-counts)) D needs no utility PV. Kosovo from 2016, Moldova from 2014 (Eurostat's earlier zeros are "not used in QA") |
+| Luxembourg | official_residual (step 13 addendum) | ILR (2025), Eurostat | MWac | before: constant_scale, and the as-built series was zero (the 45 farms have no start year). Eurostat's zeros of 2018–2020 are "not used in QA", so those years are linear between 2017 (128 MW) and 2021 (277 MW); ILR's end-2025 figure (746 MW; basis not stated, read as AC) |
 | Netherlands | constant_scale | – | – | the CBS regional targets already leave room for GEM's distributed row (σ = 0.304, step 4c) |
 | Romania | constant_scale | – | – | Eurostat has 2020–2022 and 2024 only (2023 and earlier zeros); Energy-Charts has no prosumers |
 | Ukraine | constant_scale | – | – | Eurostat ends in 2020; no value after 2021 |
@@ -1446,9 +1451,11 @@ the grid operators' zone assignment; left as it is (GEM's rows go through the sa
 both files (9) is taken from the current file.
 
 **Phases**: turbines grouped by park number (else municipality), placement (LAND / HAV), connection
-year, deregistration date and model, split above 10 km. Left out: 2 472 turbines without
+month (year before step 12, `config.WIND_PHASE_PERIOD`), deregistration date and model, split above
+10 km. Left out: 2 472 turbines without
 coordinates (29.8 MW, nearly all household turbines), 17 without capacity, 2 without a connection
-date. 4 062 phases (2 249 retired); in the 2025 fleet 1 815 phases, 7 401 MW (onshore 4 764,
+date. 4 062 phases by connection year (2 249 retired), 4 478 by connection month; in the 2025 fleet
+1 815 phases by year, 7 401 MW (onshore 4 764,
 offshore 2 637; GEM: 126 rows, 4 878 MW). No GEM supplement: the register lists every
 grid-connected turbine.
 
@@ -2357,7 +2364,7 @@ year. **Additions**: `data/wind_fleet_additions.csv` (new; `wind_fleet.read_addi
 `addition_rows`, appended by `weather_energy_monthly.load_wind_tracker` before the regional
 scaling): the register-only farms that are not blocked, located, in service by 2025 and not
 repowerings. A Navarra farm's start is its year (`Start date` "YYYY": Start year only, counted from
-1 January like a GEM row).
+1 January like a GEM row; from step 15 from 1 July).
 
 | | Navarra | Castilla y León |
 |---|---|---|
@@ -2424,7 +2431,1240 @@ the register is not used. 411 of the 814 turbines (1 135 MW) lie within 1 km of 
 Austria, 726 (2 029 MW) within 5 km; the farthest are recent farms such as Engelhartstetten (42 MW,
 DAT_MELD 2025, 10 km from a GEM row) and Gnadendorf (21 MW, 2026).
 
+## Step 12: turbine data in the wind model
+
+Until step 12 the wind model knew a farm only by position, capacity, start year and onshore /
+offshore: `functions.map_turbine_model` picked a reference turbine per start-year class, and the
+hub height and specific power (rated power per swept rotor area) were that turbine's. The
+registers say otherwise: in Germany the onshore fleet has 351 W/m² on average (2025 fleet, capacity
+weighted), the mapping gave 272. A lower specific power means a turbine reaches rated power at
+lower wind speeds, so the mapping overstated output. Step 12 gives every row its own hub height and
+specific power (`wind_turbines.py`) and scales the curve (`wind_model.py`). It does not tune
+anything to observed generation.
+
+### Hub height and specific power per row
+
+- **Register value** where the row has one: hub height in (20, 200] m; specific power =
+  capacity / number of turbines / (π (rotor / 2)²) in (150, 900) W/m². Limits checked against the
+  registers: below 20 m are about 10 MW of small Danish turbines of the 1980s (real, negligible);
+  above 200 m about 290 MW of Géorisques rows with 200–430 m (errors; the tallest MaStR hub is
+  199 m); outside 150–900 W/m² 0.5–1.6 % of each register's MW (rotor in the wrong unit, farm
+  capacity entered per turbine, household turbines).
+- **Not register values**: UK REPD rows, whose rotor is "functions.map_turbine_model (start year)"
+  (REPD has no rotor diameter); synthetic retired farms (their hub and rotor are register means);
+  CERFRES estimate rows (steps 6 and 7).
+- **UK (REPD)**: the specific power is the typical value. The hub height comes from REPD's tip height
+  where it (30–300 m) and the turbine capacity are known: rotor = √(4 P / (π · sp)) with the
+  typical specific power of the row's class, hub = tip − rotor / 2, if the hub is accepted as
+  above. That covers 23 % of UK onshore and 28 % of UK offshore MW in the 2025 fleet; the rest is
+  typical.
+- **Otherwise the typical value** of the row's bucket (onshore; offshore, floating included) and
+  build-year class (those of `map_turbine_model`). The build year is the start year, or the
+  fleet's median start year (2013) where there is none, as in the model.
+
+**Typical values** (`data/wind_turbine_typical.csv`, rebuilt with `scripts/build_turbine_typical.py`):
+capacity-weighted means of the register values of the rows of Germany (MaStR), Denmark (ENS),
+France (Géorisques), Sweden (Vindbrukskollen) and Norway (NVE) that ever operate. A class needs at
+least 10 rows, 3 countries and 200 MW behind each value, and no row may hold more than half of a
+value's MW; a class that fails is merged with its neighbour with less MW. The Danish per-farm data
+(not redistributable) enter only these pooled means; no farm's or operator's values can be read
+off the table (largest row share 4 %).
+
+| Bucket | Build years | Specific power (W/m²) | Hub height (m) | MW behind (sp / hub) | Rows (sp) | Countries |
+|---|---|---:|---:|---:|---:|---|
+| onshore | ≤ 2000 | 409 | 55.7 | 6 043 / 6 021 | 7 038 | DE DK FR NO SE |
+| onshore | 2001–2005 | 412 | 82.2 | 12 940 / 12 856 | 4 789 | DE DK FR NO SE |
+| onshore | 2006–2010 | 397 | 91.1 | 14 604 / 14 599 | 3 269 | DE DK FR NO SE |
+| onshore | 2011–2015 | 360 | 109.0 | 24 969 / 24 960 | 4 468 | DE DK FR NO SE |
+| onshore | 2016–2018 | 311 | 117.2 | 19 904 / 19 979 | 3 068 | DE DK FR NO SE |
+| onshore | 2019–2021 | 292 | 117.2 | 16 175 / 16 160 | 1 163 | DE DK FR NO SE |
+| onshore | ≥ 2022 | 300 | 134.1 | 31 919 / 31 821 | 3 107 | DE DK FR NO SE |
+| offshore | ≤ 2019 | 380 | 93.9 | 9 359 / 9 359 | 237 | DE DK NO |
+| offshore | ≥ 2020 | 367 | 130.3 | 6 120 / 5 863 | 128 | DE DK NO |
+
+The offshore classes of `map_turbine_model` (≤ 2005, 2006–2010, 2011–2015, 2016–2019) had too few
+countries each and are merged into one.
+
+**Leave one country out** (`build_turbine_typical.py --loo-out`): each country's register values
+against the typical values of a table built without it (a class then needs one country fewer).
+Bias of the capacity-weighted mean, and mean absolute error per row (capacity weighted):
+
+| Left out | MW | Specific power: bias (MAE) | Hub height: bias (MAE) |
+|---|---:|---|---|
+| DE | 87 525 | −2.8 % (13.9 %) | −20.5 % (22.7 %) |
+| FR | 21 816 | +1.1 % (19.4 %) | +29.5 % (33.4 %) |
+| SE | 18 074 | +8.3 % (14.5 %) | +1.5 % (13.8 %) |
+| DK | 9 443 | +0.5 % (9.4 %) | +22.9 % (35.6 %); onshore +35.9 % |
+
+Specific power transfers between countries within a few per cent (Sweden's lower values, 301 W/m²,
+are the largest miss). Hub height does not: it follows national practice (tall towers in inland
+Germany, short ones in Denmark and France). For the countries without a register (Spain, Italy,
+the UK without tip height, Poland, ...) the hub height is therefore uncertain by about ±20–30 %,
+which changes the wind speed at the hub by about ±4–6 % through the shear exponent.
+
+**2025 fleet, modelled countries**: register hub height for 128 GW, tip height for 8 GW, typical for
+147 GW; register specific power for 129 GW, typical for 155 GW. Capacity-weighted means, before
+(mapping) → after:
+
+| Country | Bucket | GW | Hub (m) | Specific power (W/m²) | Source |
+|---|---|---:|---|---|---|
+| Germany | onshore | 68.1 | 111.9 → 117.1 | 272 → 351 | register 99 % |
+| Germany | offshore | 9.7 | 112.8 → 102.0 | 238 → 383 | register 97–100 % |
+| France | onshore | 23.6 | 119.5 → 94.1 | 263 → 331 | register 89 % |
+| Sweden | onshore | 18.2 | 127.1 → 116.3 | 252 → 300 | register 99 % |
+| Denmark | onshore | 4.8 | 93.5 → 68.6 | 304 → 376 | register 99.5 % |
+| Denmark | offshore | 2.6 | 109.8 → 89.7 | 259 → 374 | register |
+| Norway | onshore | 5.1 | 128.0 → 96.4 | 241 → 335 | register |
+| United Kingdom | onshore | 15.4 | 110.2 → 97.8 | 265 → 347 | tip height 23 %, typical |
+| United Kingdom | offshore | 17.2 | 119.1 → 107.8 | 250 → 374 | tip height 28 %, typical |
+| Spain | onshore | 33.3 | 104.0 → 99.7 | 294 → 366 | typical |
+| Italy | onshore | 13.5 | 108.8 → 106.4 | 274.1 → 355.2 | typical |
+| Poland | onshore | 10.6 | 122.2 → 117.2 | 252 → 331 | typical |
+| Netherlands | offshore | 4.7 | 132.7 → 122.9 | 266 → 370 | typical |
+
+All countries: `/tmp/nab015_step12/attrs_by_country.csv` (QA, not in the repository).
+
+### Power curve
+
+`map_turbine_model` still picks the reference turbine. Its curve's wind axis below cut-out is
+multiplied by (specific power of the row / specific power of the reference turbine)^(1/3) (equal
+power at a wind speed scaled so that P ∝ A v³ stays the same); cut-out is unchanged; then the
+existing smoothing (`functions.generate_farm_power_curve`: Gaussian, sd 0.6 + 0.1 v) is applied.
+Hub-height wind: the same IDW of the four nearest CERRA cells as before, and the same profile: the
+local shear exponent between the two CERRA levels (30, 50, 75, 100, 150, 200 m) around the hub,
+α = 0.22 from the nearest level below 30 m and from 200 m up; now at the row's hub height.
+
+`config.WIND_TURBINES` (`--wind-turbines`): `"register"` (default) or `"start-year"`, the old
+behaviour. In `start-year` mode `wind_model.py` reproduces `functions.estimate_wind_power` east of
+Greenwich (largest relative difference 4.4·10⁻¹⁶ per farm on real CERRA for 800 farms of January
+2015; the difference comes from scaling the curve after interpolation). Two differences from the
+old loop: a hub of exactly 200 m raised an IndexError and dropped the farm, it is now extrapolated
+as above 200 m; and west of Greenwich the IDW uses the four nearest cells (step 12b, below), in
+both modes.
+
+**Speed**: each curve is built once per (turbine, specific power rounded to 1 W/m²), and the hub
+wind of all farms of a month is interpolated together from the CERRA cells they need (one level and
+one time block at a time). 400 farms: 83–86 s before, 1.7–1.8 s after.
+
+### Step 12b: longitude wrap in the wind interpolation
+
+`functions.interpolate_idw` compares the farm's longitude (−180…180) with CERRA's (0…360) without
+wrapping the difference. West of Greenwich every cell is then about 360° away, so the four cells
+used were the westernmost of the 3 × 3 window around the nearest cell, with nearly equal weights,
+instead of the four nearest. `wind_model.idw_neighbours` now wraps the longitude difference to
+[−180, 180] (`wind_model.wrap_lon`), in both turbine modes; nothing else in the distance changes
+(squared degrees, no cos(latitude), four of the 3 × 3 window). Where no wrap is needed (every farm
+east of Greenwich whose window does not reach west of 0°) the result is bit for bit the old one.
+
+Rows the model runs in January 2015 (in operation then or in the 2025 fleet) west of Greenwich:
+France 401 of 1 767 (5.7 of 25.7 GW), Ireland 273 of 273 (5.6 GW), Portugal 365 of 365 (5.8 GW),
+Spain 1 274 of 1 363 (32.3 of 33.8 GW), United Kingdom 761 of 836 (22.5 of 32.6 GW): 3 074 rows,
+71.9 GW. Every one of them gets other neighbours. Their 100 m wind of January 2015 (monthly mean,
+capacity weighted) changes by +1.1 % (mean |change| 3.5 %, largest 54 %, a farm at a coast or a
+ridge); the mean cube by +3.5 % (mean |change| 9.6 %). Per country (mean wind): Portugal +3.8 %,
+Spain +1.8 %, France −0.2 %, Ireland −0.4 %, UK −0.0 %. East of Greenwich 3 rows (near 0°) change,
+by at most 1.2 %. The wind check of the other place- and distance-code (cell mapping
+`GridIndexer`: it wraps, a KD-tree with copies at ±360°; the haversine distances of the fleet
+sources, placement and publication: periodic in longitude; `published_cells` boxes and MaStR's
+phase splitting: in −180…180 throughout) found no other case of this error.
+
+**cos(latitude), for information (not changed)**: weighting the longitude term by cos(latitude),
+so that the distance is closer to a true distance, would give 46 % of the rows another set of four
+neighbours, but their January 2015 mean 100 m wind would change by only +0.01 % capacity weighted
+(mean |change| 0.17 %, largest 8 %; mean cube +0.03 %, mean |change| 0.5 %). QA:
+`/tmp/nab015_step12/wrap_qa.csv` and `west_rows.csv` on cyclone2.
+
+**Solar kept the error until step 13**: `estimate_power_final` (PV) called
+`functions.interpolate_idw` unchanged, so that solar stayed bit for bit equal to `uncalibrated-v1.3`
+for the wind-only rerun (`--pv-from`). Step 13 wraps the longitude there too
+([Step 13](#solar-de-accumulation-per-forecast-and-the-idw-wrap)); a run with `--pv-from` still
+takes the old solar over.
+
+### German and Danish start dates (offshore and onshore)
+
+MaStR and ENS phases were grouped by commissioning year, and a phase counted from its earliest
+turbine. Offshore turbines of one farm are commissioned over many months (Global Tech I: 2014-09 to
+2015-07), so whole farms counted from their first turbine: in January 2015 the model had 1 962 MW of
+German offshore where ENTSO-E's generation peaked at 683 MW. Phases are now grouped by
+commissioning (ENS: connection) month (`fleet_mastr.group_keys(period="month")`,
+`config.WIND_PHASE_PERIOD`), onshore and offshore alike, so each turbine counts from its own month.
+PV keeps the year grouping. German rows 17 378 → 20 479, Danish 4 062 → 4 478. Year-end capacity is
+unchanged in every year 1995–2025 (Germany and Denmark, onshore and offshore: difference 0 MW);
+the fleet median start year stays 2013.
+
+Offshore capacity in operation, MW (before → after; ENTSO-E: largest hourly German offshore
+generation of the month, for orientation):
+
+| Month | DE before | DE after | ENTSO-E max | DK before | DK after |
+|---|---:|---:|---:|---:|---:|
+| 2013-01 | 372 | 317 | | 1 162 | 929 |
+| 2013-05 | 416 | 383 | | 1 264 | 1 191 |
+| 2013-06 | 416 | 405 | | 1 264 | 1 264 |
+| 2013-12 | 548 | 548 | | 1 264 | 1 264 |
+| 2014-02 | 662 | 654 | | 1 264 | 1 264 |
+| 2014-09 | 954 | 767 | | 1 264 | 1 264 |
+| 2014-10 | 954 | 832 | | 1 264 | 1 264 |
+| 2014-11 | 966 | 906 | | 1 264 | 1 264 |
+| 2014-12 | 1 049 | 1 049 | | 1 264 | 1 264 |
+| 2015-01 | 1 962 | 1 153 | 683 | 1 264 | 1 264 |
+| 2015-02 | 2 466 | 1 397 | 820 | 1 264 | 1 264 |
+| 2015-03 | 2 777 | 1 698 | 1 185 | 1 264 | 1 264 |
+| 2015-04 | 3 253 | 2 045 | 1 299 | 1 264 | 1 264 |
+| 2015-05 | 3 382 | 2 399 | 1 578 | 1 264 | 1 264 |
+| 2015-06 | 3 382 | 2 869 | 1 949 | 1 264 | 1 264 |
+| 2015-07 | 3 382 | 3 191 | 2 328 | 1 264 | 1 264 |
+| 2015-08 | 3 382 | 3 314 | 2 431 | 1 264 | 1 264 |
+| 2015-09 | 3 382 | 3 352 | 2 413 | 1 264 | 1 264 |
+| 2015-10 | 3 382 | 3 382 | 2 923 | 1 264 | 1 264 |
+| 2016-02 | 3 645 | 3 463 | 2 978 | 1 264 | 1 264 |
+| 2016-03 | 3 645 | 3 488 | 2 930 | 1 264 | 1 264 |
+| 2016-05 | 3 833 | 3 607 | 2 965 | 1 264 | 1 264 |
+| 2016-06 | 3 990 | 3 651 | 2 623 | 1 264 | 1 264 |
+| 2016-07 | 3 990 | 3 933 | 3 112 | 1 264 | 1 264 |
+| 2016-09 | 4 166 | 4 053 | 3 160 | 1 264 | 1 264 |
+| 2016-10 | 4 237 | 4 137 | 3 767 | 1 264 | 1 264 |
+| 2016-11 | 4 237 | 4 191 | 3 811 | 1 264 | 1 264 |
+
+Months not listed are equal before and after. All months 1995–2025:
+`/tmp/nab015_step12/partb_monthly.csv` (QA).
+
+**Still too much in early 2015.** About 500 MW remain above what ENTSO-E's peaks allow in January–May
+2015: turbines MaStR lists as commissioned while their farm's grid link was not yet in service
+(Meerwind Süd|Ost, Global Tech I, Nordsee Ost, DanTysk; likely the HVDC links HelWin1, SylWin1 and
+BorWin2). No dates were changed: there is no documented, openly licensed source for the link
+dates in the repository yet, the corrections file applies only to GEM rows, and observed generation
+is not used to set dates. A follow-up could add MaStR-row corrections from the transmission system
+operator's commissioning notices if their terms allow.
+
+### Result
+
+Trial months 2015-01 and 2015-07, both changes of step 12 together, solar taken over from
+`uncalibrated-v1.3` with `--pv-from` (output `uncalibrated-v1.3-step12-test`; 26 min and 6.4 GiB per
+month). As-built wind against ENTSO-E 16.1.B/C (the local files the pipeline reads), summed over
+the hours with an observation; ratio model / observed:
+
+| Area | Jan before | Jan after | Jul before | Jul after |
+|---|---:|---:|---:|---:|
+| Germany | 1.57 | 1.36 | 1.70 | 1.39 |
+| United Kingdom | 1.92 | 1.72 | 1.83 | 1.44 |
+| France | 1.38 | 1.16 | 1.40 | 1.06 |
+| Spain | 1.04 | 0.91 | 1.08 | 0.89 |
+| Italy | 1.17 | 0.99 | 1.29 | 0.98 |
+| Poland | 1.79 | 1.55 | 1.72 | 1.32 |
+| DK1 / DK2 | 1.32 / 1.36 | 1.17 / 1.23 | 1.52 / 1.69 | 1.22 / 1.40 |
+| SE3 / SE4 | 1.19 / 1.12 | 1.06 / 0.97 | 1.24 / 1.25 | 1.04 / 1.00 |
+| Ireland | 1.61 | 1.45 | 1.56 | 1.28 |
+| Belgium | 1.60 | 1.41 | 1.86 | 1.50 |
+| Portugal | 0.80 | 0.68 | 0.80 | 0.62 |
+| All observed areas (31 / 32) | 1.46 | 1.27 | 1.52 | 1.22 |
+| Median over areas | 1.39 | 1.20 | 1.39 | 1.05 |
+
+TWh, all observed areas: January 45.10 → 39.31 (observed 30.85), July 29.10 → 23.31 (19.17). The
+Netherlands (9.8 → 8.9, 6.2 → 5.1) is left out of the discussion: ENTSO-E's Dutch wind of 2015 is
+about a tenth of any plausible output, most likely incomplete. The 2025-fleet grids fall by 11 %
+(onshore) and 8 % (offshore) in January, 18 % and 16 % in July.
+
+**Remaining excess, stated openly**: most of northern and central Europe is still 20–55 % above the
+observations (Germany, the UK, Poland, Ireland, Belgium, the Baltic states), while Spain, Portugal,
+Romania, Norway and SE1/SE2 are now below them. Not modelled: wake losses (`wake_loss_factor=1.0`),
+availability, curtailment and the grid-link delays above; the hub heights of countries without a
+register are uncertain (leave one out). Germany's change mixes both parts of step 12 (start dates
+and turbine data); a separate `--wind-turbines start-year` trial would split them. Nothing was tuned
+to these numbers. Per-area tables: `/tmp/nab015_step12/trial_observed.csv` on cyclone2 (QA).
+
+## Step 13: wind time axis, wakes, UK turbines, per-farm series, solar fixes
+
+QA scripts and per-row tables of this step are in `/Data/gfi/vindenergi/nab015/nab015_step13_scratch/`
+on cyclone2 (not in the repository: they hold ENS-derived per-row values and Elexon data).
+
+### Wind time axis
+
+The CERRA height-level file of a month runs from 03:00 of day 1 to 02:00 of the next month
+(`valid_time`, leads 3–5 h of the 00/06/12/18 UTC forecasts); the solar axis (single-level files)
+from 01:00 of day 1 to 00:00 of the next month. Up to step 12 the wind values were written on the
+solar axis in file order, so each carried a label 2 h before its valid time (the factors were not
+affected: they used `valid_time`). Now `WindMonth` (`weather_energy_monthly.py`) and
+`wind_model.StitchedWind` put wind on the solar axis by valid time: 01:00 and 02:00 of day 1 are the
+last two steps of the previous month's file, and the month's own last two steps go to the next
+month, so no hour is used twice or dropped. For 1995-01 (no earlier file) 01:00 and 02:00 repeat
+03:00, recorded in the attributes `wind_filled_hours` and `wind_filled_reason` and printed in the
+log. `run_month` stops if the wind axis differs from the solar series' or grid's. The comparison
+with ENTSO-E keeps its rule: the instantaneous wind at valid time t against ENTSO-E's hour labelled
+t − 1 h (the hour ending at t; `WIND_ENTSOE_OFFSET`). Every file gets `wind_time` (what a timestamp
+means).
+
+Check on real data: 2015-01 with step 12's model (no wakes, no rating relations, the two UK
+duplicates of the next section back in) on the new axis against the step 12b trial file: for all
+47 areas new(t) = old(t − 2 h) exactly (largest relative difference 0 as built, 1·10⁻¹⁶ for the
+2025 fleet); 01:00 and 02:00 of 1 January come from the December 2014 file (Germany 13 093 and
+13 188 MW, then 14 271 MW at 03:00 = old 01:00). Against the step 12 (not 12b) file only the
+areas west of Greenwich differ (the 12b wrap). Test: `tests/test_wind_time.py`.
+
+Hourly correlation with ENTSO-E, in the files' own labels (label t against ENTSO-E's hour labelled
+t − 1 h, the factor rule), median over the observed areas: 2015-01 0.909 (step 12 file) → 0.942
+(step 13), 2015-07 0.881 → 0.938; 2023-01 0.905 (`uncalibrated-v1.3`) → 0.935, 2023-07 0.856 →
+0.910. Germany 2015-07 0.963 → 0.985, Spain 0.839 → 0.939, Poland 0.927 → 0.977. At the right lag
+(valid time against ENTSO-E's hour ending at it) the correlation is the same before and after
+(median 2015-07 0.936 → 0.938): the gain is the labels, not the model. The best lag stays at
+0–1 h.
+
+### Wakes
+
+`--wind-wakes jensen` (default, `config.WIND_WAKES`) multiplies each row's smoothed curve by its
+farm's wake efficiency eff(v) ≤ 1; `none` is step 12. The model is copied from the NO-reservoir
+study (`CERFRES_CODE/functions.py`, `generate_farm_power_curve` and its helpers; the source is
+noted in `wind_model.py`): Ct from the raw power curve by actuator-disc theory (Cp / η, η = 0.94,
+ρ = 1.225), n turbines on a near-square grid 8.6 rotor diameters apart, Jensen/Katic top-hat
+wakes with decay k, deficits summed in squares, averaged over a uniform wind rose in 5° steps;
+eff = farm power / (n × single-turbine power). k = 0.075 onshore; offshore
+`wake_decay_for(n, 0.04, 0.03, 67, 3000)` (0.04 up to 67 turbines, falling log-linearly to 0.03
+at 3 000). Each row uses its own reference turbine, rotor and specific-power curve (step 12), so
+with a curve per unit and a rotor from the specific power, Ct depends only on the specific power
+and the curve shape. `tests/test_wakes.py` checks `CurveBank.efficiency` against a copy of the
+study's algorithm (relative 10⁻⁹) for three turbines.
+
+**Speed.** Efficiencies are cached per (turbine, curve specific power, wake specific power rounded
+to 10 W/m², n, k): n exact up to 20 turbines, above that 8 log bins per doubling (bin width 9 %);
+offshore k rounded to 10⁻⁴. The efficiencies of a month take 2–11 s (11 s for the first month,
+which fills the cache); the hub wind is read once and used for both fleet states. A wind-only
+month took 18–20 min (2023-01 1 100 s, 2023-07 1 171 s, 6.6–6.7 GiB; cyclone2, 4 threads, with
+four other jobs of the account running), against 26 min for step 12 (cyclone1, 2 threads).
+
+**Farms** (`wind_farms.farm_groups`). Rows are grouped into farms by their register ids: MaStR
+Lokation, Géorisques park (Source ID), Vindbrukskollen project area, NVE plant number (else
+name), JCYL/Navarra Source ID, the REPD row, GEM location ID. Rows sharing an id but more than
+10 km apart are split by single linkage at 10 km. Rows without an id (ENS; MaStR rows without
+Lokation, 9 % of MaStR) are linked among themselves by single linkage at 1.5 km onshore and 3 km
+offshore, and each such cluster joins the nearest identified farm within that distance, so it
+can never bridge two register farms (the first version did: 281 turbines over 42 km in the
+Uckermark). Aggregate rows (`SYNTH`, wind-scaling grid rows) stand alone with the
+capacity-weighted median farm size of their country and bucket; wind-scaling rows at a farm join
+it but add no turbines. Turbines per row: the register count, else capacity / rating, else
+capacity / the reference turbine's rating (since the step 13 addendum: capacity / the typical
+rating of the row's build-year class, below). A farm's n is counted per fleet state: as built in the
+month (the as-built series and the per-farm series) and in the 2025 fleet (the `_2025` series and
+the grids).
+
+The distances come from the registers: nearest row of the same MaStR Lokation q50 0.41 km, q90
+0.95 km, q95 1.33 km (offshore q90 2.65, q95 3.23 km); nearest row of another Lokation q50
+0.43 km; ENS onshore nearest row q50 0.42, q75 1.3, q90 2.4 km. So 1.5 km keeps about 95 % of a
+register farm's rows together onshore; 3 km offshore.
+
+Farm sizes, 2025 fleet of the modelled countries (17 846 farms; 136 aggregate rows, 0.5 GW,
+not counted):
+
+| Turbines | Onshore farms | Onshore GW | Offshore farms | Offshore GW |
+|---|---:|---:|---:|---:|
+| 1 | 6 407 | 12.1 | 5 | 0.0 |
+| 2–5 | 6 013 | 46.9 | 19 | 0.4 |
+| 6–20 | 4 132 | 106.9 | 35 | 2.2 |
+| 21–50 | 877 | 56.5 | 39 | 7.0 |
+| 51–100 | 105 | 16.8 | 49 | 20.0 |
+| > 100 | 17 | 5.1 | 12 | 9.3 |
+
+MW-weighted farm size (turbines), onshore q10/q50/q90 3/12/47 (the largest is Zeewolde, below),
+offshore 27/75/145. Per country, onshore q50 (q90): Germany 5 (20), Denmark 6 (21), France 6 (15), Italy 18
+(47), Spain 22 (50), Sweden 22 (90), Poland 16 (34), UK 17 (76); offshore: UK 102 (174), Germany
+56 (80), Netherlands 91 (109), Denmark 25 (90). Where the register gives no turbine count (GEM
+rows), n is capacity / the reference turbine's rating, which overstates n where the farm's real
+turbines are larger: Zeewolde (Netherlands, GEM, start years imputed) gets 274 against about 83
+real turbines, Fântânele (Romania) 231 against about 139. Their wake loss is then too high by a few
+per cent; not corrected (no open count source wired in).
+
+**Wake loss, 2015** (as built in each month, hub wind read once, power with and without wakes;
+the 29 country-buckets above 0.5 TWh): **2.68 % of the annual energy** (345.2 → 335.9 TWh), onshore
+2.60 %, offshore 3.17 %; by month 1.9 % (January, December) to 3.5 % (June, August): strong winds
+lie more often above rated speed, where wakes cost nothing.
+
+| Country | Onshore | Offshore | | Country | Onshore | Offshore |
+|---|---:|---:|---|---|---:|---:|
+| Germany | 1.97 % | 2.58 % | | Poland | 2.90 % | |
+| Spain | 3.84 % | | | Sweden | 2.10 % | 3.01 % |
+| United Kingdom | 2.33 % | 3.52 % | | Netherlands | 3.21 % | 2.89 % |
+| France | 2.09 % | | | Portugal | 4.25 % | |
+| Italy | 3.48 % | | | Romania | 4.31 % | |
+| Denmark | 1.56 % | 3.28 % | | Ireland | 2.53 % | |
+| Belgium | 2.42 % | 3.24 % | | Austria | 3.07 % | |
+
+By farm size (turbines as built): onshore 1: 0 %, 2–5: 1.11 %, 6–20: 2.45 %, 21–50: 3.72 %,
+51–100: 4.58 %, > 100: 4.78 %; offshore 2–5: 0.88 %, 6–20: 1.94 %, 21–50: 2.88 %, 51–100: 3.25 %,
+> 100: 4.01 %.
+
+These losses are at the low end of published values (large offshore farms are usually put at
+10–15 %): the study's 8.6 D spacing is wider than most offshore layouts (5–8 D), the wind rose is
+uniform and the top-hat model with the sum of squares is mild. The parameters are the study's, not
+tuned: Emil kept the NVE approach as it is (step 13 addendum), so the low offshore losses are a
+known limitation of 1.3.0.
+
+### UK turbines from REPD (rating relations)
+
+REPD gives the turbine rating and tip height but no rotor, so in step 12 UK rows had the typical
+specific power and a hub from tip − rotor(typical SP)/2. Step 13 fits, on the register rows of
+DE, DK, FR, SE and NO with a rating, a rotor giving a register specific power and a register hub
+(26 788 rows, 141 GW), capacity-weighted least squares in logs with one intercept per class of the
+typical table and one slope per bucket: rotor = f(rating, class, bucket) (slope 0.459 onshore,
+0.485 offshore) and hub = g(rotor, class, bucket) (slope 0.769 onshore, 0.764 offshore).
+`data/wind_turbine_relations.csv` holds only these aggregate coefficients (rows, MW, countries and
+residual per class), written by `scripts/build_turbine_typical.py` with the typical table, which is
+unchanged.
+
+Leave one country out (relation / typical value of the class, mean absolute error per row and bias,
+capacity weighted): specific power DE 13.5 / 13.9 % (bias −3.8 / −2.8 %), FR 17.6 / 19.4 %, SE 13.5 /
+14.5 %, DK 9.1 / 9.3 %; hub DE 20.2 / 22.7 % (−18.0 / −20.5 %), FR 20.6 / 33.2 %, SE 13.3 / 13.6 %,
+DK 22.6 / 35.5 % (+17.6 / +22.9 %; DK offshore 7.5 / 22.4 %). The relation is better than the
+typical value everywhere, most for hub heights.
+
+For rows with no register specific power but a rating (REPD's turbine capacity, else capacity /
+number of turbines), not synthetic and not estimate rows: rotor = f(rating), specific power =
+rating / swept area (kept if in (150, 900) W/m²; "rating relation"); hub = tip − rotor/2 where the
+tip is in 30–300 m and the hub in (20, 200] m and below the tip ("repd tip height"), else g(rotor)
+("rating relation"), else step 12's rule or the typical value. Example: a 2.05 MW onshore turbine
+of 2011–15 gets a rotor of about 87 m, 343 W/m² and a 98 m hub.
+
+United Kingdom, rows ever in operation: specific power from the relation for 790 onshore rows
+(15.6 GW) and 50 offshore (16.0 GW; one offshore row, 1.2 GW, has no rating and stays typical);
+hub from REPD's tip for 106 onshore (3.6 GW) and 9 offshore rows (4.8 GW), from the relation for
+684 (11.9 GW) and 41 (11.2 GW). All 840 relation rows are plausible: specific power 206–447 W/m²
+(capacity-weighted 353), hub 25–151 m (97 m), every hub below its tip. Capacity-weighted UK onshore
+337 W/m² and 93 m, offshore 370 W/m² and 103 m.
+
+Other countries' register rows with a rating but no usable rotor or hub (ever in operation) also
+use the relations: Denmark 334 rows without specific power (56 MW) and 508 without hub (61 MW),
+Germany 204 (455 MW) and 374 (1 049 MW), Spain 64 (414 MW, JCYL/Navarra), Sweden 81 (293 MW) and 66
+(145 MW), France 20 (231 MW) and 15 (196 MW), Norway 9 and 8 (12 and 10 MW). All modelled countries,
+rows ever in operation: specific power register 142.0 GW, relation 33.0 GW, typical 135.2 GW; hub
+register 141.6, relation 24.1, REPD tip 8.4, typical 136.1 GW. OpenStreetMap turbine tags were not
+used (ODbL; not a run input without Emil's decision).
+
+**Elexon check** (2023-01 and 2023-07, 14 large farms, as in step 12: model ÷ metered generation
+plus accepted bid volumes, i.e. uncurtailed; Contains BMRS data © Elexon Limited copyright and
+database right 2023). "Step 12" = no wakes, no relations, the two duplicates in; "relations" =
+step 13's fleet and relations, no wakes; "step 13" = with wakes.
+
+| Farm | Jan step 12 | Jan relations | Jan step 13 | Jul step 12 | Jul relations | Jul step 13 |
+|---|---:|---:|---:|---:|---:|---:|
+| Whitelee | 1.59 | 1.62 | 1.57 | 1.55 | 1.60 | 1.52 |
+| Clyde | 1.08 | 1.08 | 1.04 | 1.32 | 1.32 | 1.26 |
+| Griffin | 0.86 | 0.88 | 0.86 | 0.84 | 0.87 | 0.84 |
+| Fallago Rig | 1.19 | 1.22 | 1.19 | 1.36 | 1.39 | 1.35 |
+| Black Law | 1.74 | 1.61 | 1.56 | 1.77 | 1.60 | 1.52 |
+| Crystal Rig II+III | 1.97 | 2.01 | 1.97 | 1.97 | 2.03 | 1.95 |
+| Arecleoch | 9.00 | 8.81 | 8.60 | 1.54 | 1.50 | 1.45 |
+| London Array | 1.12 | 1.12 | 1.09 | 1.23 | 1.22 | 1.16 |
+| Sheringham Shoal | 1.24 | 1.23 | 1.21 | 1.66 | 1.65 | 1.58 |
+| Greater Gabbard | 1.32 | 1.32 | 1.29 | 1.35 | 1.35 | 1.29 |
+| Thanet | 1.26 | 1.26 | 1.22 | 1.48 | 1.46 | 1.39 |
+| Westermost Rough | 1.00 | 1.01 | 0.99 | 1.20 | 1.22 | 1.17 |
+| Humber Gateway | 1.10 | 1.08 | 1.06 | 1.33 | 1.31 | 1.25 |
+| Gwynt y Môr | 1.26 | 1.26 | 1.22 | 1.43 | 1.42 | 1.35 |
+| All 14 | 1.27 | 1.27 | 1.23 | 1.39 | 1.39 | 1.32 |
+
+The relations change the UK curves little (capacity-weighted specific power of these farms 370–380
+W/m² either way; hubs offshore 77–99 m instead of 94 m), so the UK excess of step 12 was not
+mainly a turbine-data error. Wakes take 2–5 % off. Black Law falls by the duplicate's 15 MW
+(−8 %). Arecleoch in January (8.6) is an observation problem (metered output near zero for most
+of the month), as in step 12. Hourly correlation with the uncurtailed series changes by at most
+±0.013 (offshore farms gain most with wakes: Thanet January 0.916 → 0.931, Gwynt y Môr 0.906 →
+0.918). Table: `uk4_step13.csv` (scratch).
+
+### Duplicate REPD/GEM rows (UK)
+
+Two GEM rows kept by the UK GEM supplement duplicate REPD rows and are now excluded
+(`data/wind_fleet_exclusions.csv`): Black Law wind farm phase 1b (G100000912996, 15 MW; GEM's own
+"Other IDs" says REPD 4580, but its point is in Somerset, 510 km from the farm, so the supplement
+kept it) and Lambs Hill (G100000926035, 8 MW, 2017; REPD 4390, same name, capacity and year, 9.1 km
+apart). The third UK supplement row, Dogger Bank A, is kept on purpose (REPD 2541). Other REPD
+duplicate candidates (same name or site, both rows in REPD) are pre-construction pairs that never
+count: Port of Immingham 13637/16391, Tacher A/B/C 8134/17132/17133, Terrydoo Road 7920/7935, The
+Kids Road 9595/9713, Tick Fen 16105/18979; not removed.
+
+### Per-farm wind series (internal)
+
+`per-farm-series/{year}/{mm}_{year}_wind_farms.nc` (default on; `--no-farm-series`,
+`--out-dir-farm-series`): the as-built power of every farm in operation in the month (dimension
+farm × time, float32, zlib), with farm id (the smallest GEM phase ID of its rows), country, area
+(bidding zone or country code), onshore/offshore, capacity, capacity-weighted coordinates, sources
+and register ids, and the wind attributes. **They contain ENS-derived per-farm values (Denmark) and
+must not be released**: `build_release_archives.py` reads only the released folders
+(`RELEASED_FOLDERS`) and stops if any input lies in `per-farm-series` or is named `*_wind_farms*`
+(`release_inputs`, `tests/test_step13.py`). The driver's `--dry-run`, resume and temporary-file
+cleaning know the folder. Size: 2023-01 51 MB (16 770 farms), 2015-01 39 MB; from the farm counts
+per year about 6 MB a month in 1995 and 54 MB in 2025, about 11 GB for 1995–2025 (372 months).
+
+### Solar: de-accumulation per forecast and the IDW wrap
+
+CERRA's `ssrd` is accumulated from the start of each forecast (00/06/12/18 UTC, leads 1–6).
+Up to step 13 the hourly value was the difference to the previous valid time, and the raw value
+where that was negative: at each lead 1 (07, 13, 19 and 01 UTC) the previous forecast's 6-hour total
+was subtracted unless that went negative. It went wrong where the first hour of a forecast was
+brighter than the previous forecast's whole 6 h, in practice 07 UTC after dawn (05–06 UTC light
+was taken off the 07 UTC hour). `deaccumulate_by_init` now takes lead 1 raw and each later lead as
+the difference to the previous lead of the same forecast; a missing step spreads the difference
+evenly over the hours between; negatives are set to 0. `functions.interpolate_idw` now wraps the
+longitude difference (as `wind_model.idw_neighbours` since 12b), so PV farms west of Greenwich use
+their four nearest cells. Tests: `tests/test_step13.py`.
+
+In the files (one cell in central Europe, grid y 500, x 600, 1 July 2015): the accumulation at 06 UTC is 1 260 288 J/m², at
+07 UTC (lead 1 of the 06 UTC forecast) 1 506 497 J/m², so the 07 UTC hour has 418 W/m²; the old rule
+gave 246 209 J/m² (68 W/m²). The PV model labels hours by their beginning (shift −1 h) and smooths
+over 3 h, so in the series this shows at 05–07 UTC.
+
+**Effect** (trial 2015-01 and 2015-07 without `--pv-from`, against `uncalibrated-v1.3`): as-built PV
+of all areas +0.41 % in January (3 983 → 4 000 GWh) and +2.20 % in July (13 801 → 14 104 GWh); the
+2025 fleet +0.31 % and +2.06 %. July: Germany +2.63 %, Italy +2.54 %, France +0.66 %, Spain 0.00 %,
+UK +0.19 %, Greece +5.72 %, Belgium +2.56 %, Czech Republic +3.42 %, Austria +4.30 %, Bulgaria
++3.99 % (median area +2.26 %, largest +6.14 %). January: UK +2.30 % and Belgium +1.83 % (the
+wrap; little light at 07 UTC in winter), Germany +0.69 %, the rest below 0.5 %. The hourly shape
+changes much more: all areas, July, 05 UTC +40 %, 06 UTC +32 %, 07 UTC +10 %, other hours within
+0.2 %. The monthly level is absorbed by the observed factors where ENTSO-E has data; the morning
+shape and the fallback months are not.
+
+**Is a full PV rerun needed?** For the hourly shape (morning ramps, wind–solar complementarity) yes;
+for monthly energies the change is 0.4–2.2 % (up to 6 %). A full month took 36–37 min here (2015-01
+2 214 s, 2015-07 2 147 s, 46.9 GiB, 4 threads, `--n-jobs-pv 2`, cyclone2 shared with other jobs),
+of which PV about 18 min (a wind-only month is 18–20 min); step 10 measured 103 min for a full month
+(cyclone1, 2 threads). 372 months: about 9.5 days of one month process at this speed (up to 26 days
+at step 10's), at 47 GiB each, so two at a time per node at most; wind only: about 5 days of one
+process at 6.7 GiB, three or four at a time per node within the 16-core quota.
+
+**Faster PV path (estimate, not implemented).** Most PV time is the per-farm loop
+(`estimate_power_final`: IDW, pvlib solar position, Erbs, POA, temperature and inverter per farm,
+joblib over farms). A vectorised path like `wind_model.py` would interpolate all farms' cells at once
+from the cells they need, compute solar position once per grid cell (or per 0.1° box) and run
+Erbs/POA/PVWatts on (time, farm) arrays, grouped by mounting (fixed tilt by latitude, single axis).
+Effort: about 3–5 days (1–2 to write, 2–3 to check against `estimate_power_final` farm by farm to
+rounding error, including the −1 h shift, the smoothing, `min_irr`, the twilight limit and the night
+mask). Expected PV time a few minutes per month; memory would fall well below 47 GiB if the
+irradiance is read at the farms' cells only.
+
+### Result
+
+Trial `uncalibrated-v1.3-step13-test`: 2015-01 and 2015-07 in full (solar computed, no
+`--pv-from`), 2023-01 and 2023-07 wind only (`--pv-from uncalibrated-v1.3`); all of step 13
+together (time axis, wakes, relations, the two exclusions, solar fixes). As-built wind against
+ENTSO-E 16.1.B/C over the observed hours (same rule as step 12), model / observed:
+
+| Area | 2015-01 step 12 | 2015-01 step 13 | 2015-07 step 12 | 2015-07 step 13 |
+|---|---:|---:|---:|---:|
+| Germany | 1.36 | 1.35 | 1.39 | 1.36 |
+| United Kingdom | 1.71 | 1.67 | 1.44 | 1.37 |
+| France | 1.16 | 1.14 | 1.06 | 1.04 |
+| Spain | 0.91 | 0.90 | 0.89 | 0.86 |
+| Italy | 0.98 | 0.95 | 0.98 | 0.94 |
+| Poland | 1.55 | 1.52 | 1.32 | 1.28 |
+| DK1 / DK2 | 1.17 / 1.23 | 1.16 / 1.21 | 1.22 / 1.40 | 1.19 / 1.36 |
+| SE3 / SE4 | 1.06 / 0.97 | 1.04 / 0.95 | 1.04 / 0.99 | 1.02 / 0.98 |
+| Ireland | 1.45 | 1.42 | 1.28 | 1.25 |
+| Belgium | 1.41 | 1.38 | 1.51 | 1.46 |
+| Portugal | 0.68 | 0.71 | 0.62 | 0.71 |
+| All observed areas (31 / 32) | 1.27 | 1.25 | 1.22 | 1.18 |
+| Median over areas | 1.20 | 1.17 | 1.05 | 1.03 |
+
+(Step 12 here is `uncalibrated-v1.3-step12-test`, before the 12b wrap; Portugal's and Spain's
+changes include it: 12b alone gave Portugal 0.68 → 0.73 and Spain 0.91 → 0.93 in January.) The
+wakes take 1.5–3 % off the totals; the overestimate in northern and central Europe remains.
+
+2023 (wind only; against `uncalibrated-v1.3`, i.e. v1.3.0's model with start-year turbines, no
+step 12 or 13): all observed areas 1.52 → 1.31 (January) and 1.70 → 1.37 (July); Germany 1.58 →
+1.41 and 1.83 → 1.50, France 1.59 → 1.29 and 1.75 → 1.28, Spain 1.26 → 1.11 and 1.48 → 1.21, Italy
+1.27 → 1.06 and 1.40 → 1.09, Poland 1.41 → 1.19 and 1.58 → 1.17 (the UK has no ENTSO-E series after
+May 2021). Hourly correlation: above (wind time axis).
+
+Times: wind-only month 18–20 min and 6.6–6.7 GiB; full month 36–37 min and 46.9 GiB (cyclone2,
+4 threads, with other jobs running). Checks: `check_withheld.py --strict` clean; full test suite
+passes (cyclone2). Tables: `entsoe_2015.csv`, `entsoe_2023.csv`, `pv_step13_vs_v13.csv`,
+`wake_loss_2015_*.parquet` (per row, internal), `uk4_step13.csv` in the scratch folder.
+
+## Step 13 addendum: PV known issues, per-row PV series, turbine counts
+
+Decided by Emil after step 13: the 1.3.0 run recomputes wind **and** solar (no `--pv-from`), so the
+de-accumulation and IDW fixes of step 13 are defaults, and the PV known issues are fixed where open
+data allow it without guesswork.
+
+### PV known issues: fixed or not
+
+| Issue (where listed) | Now |
+|---|---|
+| Distributed PV with the utility profile (Switzerland: about 90 MW of farms carried 7.5 GW of rooftop PV; trackers in the profile) | **Fixed**: population profile (below) |
+| Zones share their country's population weights in the grid (CHANGELOG 1.2.0, README) | **Fixed**: each zone's distributed PV is spread over its own populated cells |
+| Zones share D by utility PV, so NO3–NO5 had no rooftop PV, SE1 8 MW, DK1/DK2 74/26 % | **Fixed**: zones share D by population (NO3 134, NO4 79, NO5 83 MW; SE1 139, SE2 297 MW; DK1/DK2 54/46 % in the 2025 fleet) |
+| Countries without distributed PV (README, CHANGELOG 1.2.0: 21 countries) | Mostly fixed in step 5b; **Kosovo and Moldova fixed** (Eurostat, official_residual: the population profile needs no utility PV). Left: **Romania** (Eurostat has 2020–2022 and 2024, with 2023 and earlier as zero placeholders; Energy-Charts and A68 have no prosumers; on official_residual, `PV_TZ_OFFICIAL_SHAPE` would also give Romania's utility, scaled like for like with m = 2.89, the timing of that all-PV series, which needs a decision), **Ukraine** (Eurostat ends in 2020, Energy-Charts is flat at 5 360 MW for 2019–2021, nothing after the invasion: holding a value through 2025 would be a guess), **Åland** (no data) and **Georgia** (no PV modelled) |
+| Luxembourg: 45 undated farms, as-built PV zero (README, CHANGELOG 1.2.0, Still open) | **Fixed**: official_residual on ILR (2025) and Eurostat (2012–2024; the zero placeholders of 2018–2020 are not used, so those years are linear). The farms stay undated (data.public.lu has no dates; imputing them would be a guess), so as built all of Luxembourg's PV is distributed PV with the population profile; the 2025 fleet keeps the farms |
+| Kosovo farms duplicated under Serbia (README, CHANGELOG 1.2.0) | **Gone from the data**: GEM 2026-02 lists no operating Kosovo farm, and no Serbian farm lies in Kosovo (checked against Kosovo's WorldPop raster: only four 1 MW grid-point carriers of Serbia's regional PV scaling lie within 1 km of the border, placed by Serbian population, which is zero in Kosovo). Kosovo's PV now follows Eurostat |
+| Solar west of Greenwich, de-accumulation (README, Still open) | **Fixed** (step 13), in the data with the full solar run |
+| Cell sums per country (README, CHANGELOG 1.2.0) | **Not changed**: a border cell holds both countries' farms and population; only per-country grid variables would remove it (a format change). Use the country series |
+| Uncertain ratings of Bulgaria, France, Poland (Still open, step 5b) | Not changed: no source states the basis |
+| D held after 2024 in Sweden, Croatia, Cyprus, Serbia, Slovakia, Albania (step 5b/7) | Not changed: Eurostat's 2025 values are not published yet, and step 7 found no open national 2025 figure (Sweden's PxWeb host failed certificate verification) |
+| Denmark floored 2008–2011 (GEM rows dated before Danish PV grew) | Not changed: needs dated Danish PV rows (ENS has no open PV unit list wired in) |
+| Serbia's 2025 against Energy-Charts; France's step at Eurostat's basis change; Austria's 2025 from Energy-Charts; Greece's 2014 fall; Cyprus and Croatia 2025; Slovakia's A68 above Eurostat; Ukraine's 2015 (step 8, Still open) | Not changed: each needs a second open source or a statement of basis that does not exist |
+| Italy (step 6): GSE terms, estimate rows' places and timing, utility before 2014, imputed starts | Not changed (decisions of step 6) |
+
+### Distributed PV with a population profile
+
+`config.PV_DISTRIBUTED_PROFILE = "population"` (`pv_rooftop.py`; `"utility"` gives the profile of
+v1.2.0 to step 13 and is kept for tests). An area's distributed PV is D_area(t) × p_area(t):
+
+- **D_area** in MWac-eq: the same capacities as before (`distributed_area_ac`: official residual,
+  MaStR's dated table, or the constant scale), except that a zone of DK, NO or SE takes its
+  country's D times its share of the country's population (`distributed_zone_share`: WorldPop 2026
+  summed at 0.05°, zone by the bidding-zone polygons, nearest zone outside them). Checked without
+  weather for every area and for 2015-01, 2015-07, 2023-07 and 2025-12: identical to the utility
+  path except for these zones and the three countries above.
+- **p_area**: output per MWac of a fixed system facing the equator at tilt |lat| − 5° (the
+  utility fixed-tilt farms' geometry; no tracking), with the close-mount cell temperature model
+  that `estimate_power_final` gives systems below 1 MW (computed at 0.1 MWac), the farms' other
+  settings (Erbs, Hay-Davies, performance ratio 0.9, 3-h smoothing, the same time labels), at the
+  population-weighted centroid of each populated box of 0.5° (`PV_DISTRIBUTED_PROFILE_DEG`),
+  weighted by the box's population. The 45 areas with a raster have 4 441 boxes (Ukraine 374,
+  France 328, Finland 317, Spain 297, Germany 233; Luxembourg 7); at 0.03 s per box a month's
+  profiles take about 2 min on one thread (`--n-jobs-pv` threads share them).
+- **Grid**: each populated cell (the same WorldPop weights as before, but per zone) gets its
+  box's profile: cell(t) = D(t) × w_cell × P_box(t) / p(t), so the cells of an area sum to its
+  distributed series (checked: 10⁻¹² MW). `pv_power_mw + pv_power_mw_distributed =
+  pv_power_mw_2025` per area as before.
+- Without a population raster (Åland, Georgia: neither has distributed PV) the utility profile and
+  the farm-capacity weights are used, as before. `scripts/regenerate_distributed_grid.py` refuses
+  to run under the population profile (the grid no longer follows from the series alone).
+
+Smoke test, 2015-07 (as-built, model month): Switzerland 37 boxes, capacity factor of the profile
+0.238, as-built energy −6 % against the utility profile; DK2 +28 % (population share 46 % instead
+of utility 26 %); Luxembourg −4 %; Kosovo and NO3: 0 as built in 2015 (official PV starts later),
+4.6 and 14.5 GWh in the 2025 fleet where they had none.
+
+Full trials 2015-01 and 2015-07 (`uncalibrated-v1.3-step13b-test`, wind and solar, against step 13's
+`uncalibrated-v1.3-step13-test` and the 1.3.0 data; `compare_pv3.py` in the scratch folder):
+
+| | 2015-01 | 2015-07 |
+|---|---|---|
+| All areas as built, GWh: 1.3.0 / step 13 / addendum | 3 983 / 4 000 / 3 983 | 13 801 / 14 104 / 13 322 |
+| 2025 fleet, GWh | 19 526 / 19 586 / 19 567 | 68 175 / 69 580 / 65 727 |
+| Germany model/observed | 1.303 / 1.312 / 1.370 | 1.055 / 1.083 / 1.005 |
+| Median \|ln(model/observed)\|, observed areas | 0.293 / 0.309 / 0.404 | 0.122 / 0.171 / 0.117 |
+| Median hourly r | 0.909 / 0.909 / 0.914 | 0.977 / 0.984 / 0.982 |
+
+Step 13 (de-accumulation and the IDW wrap) raised PV by 0.4 % in January and 2.2 % in July. The
+addendum's population profile lowers July and raises January. Its fixed tilt of |lat| − 5° (46° in
+Germany) gives more winter and less summer output than the old profile, which followed the 2025 utility
+fleet with its single-axis trackers. That worsens January's level against observations (models
+without snow cover tend to be high in winter anyway). Tilt sensitivity of the profile, capacity
+factor January / July 2015:
+
+| Area | \|lat\| − 5° | 35° | 30° | 20° |
+|---|---|---|---|---|
+| Germany | 0.034 / 0.212 (0.162) | 0.033 / 0.223 (0.149) | 0.032 / 0.226 (0.143) | 0.030 / 0.230 (0.132) |
+| DK2 | 0.022 / 0.213 (0.105) | 0.021 / 0.228 (0.091) | 0.020 / 0.231 (0.087) | 0.018 / 0.232 (0.079) |
+| Belgium | 0.032 / 0.180 (0.179) | 0.031 / 0.189 (0.165) | 0.030 / 0.192 (0.158) | 0.028 / 0.196 (0.145) |
+| France | 0.063 / 0.229 (0.275) | 0.061 / 0.237 (0.258) | 0.059 / 0.241 (0.245) | 0.054 / 0.246 (0.219) |
+| Italy | 0.112 / 0.252 (0.445) | 0.110 / 0.256 (0.431) | 0.106 / 0.262 (0.407) | 0.096 / 0.269 (0.358) |
+
+Denmark: the population split moves distributed PV from DK1 to DK2 (Denmark's sum unchanged).
+The July model/observed ratio goes from 1.45 to 1.20 in DK1 and from 1.04 to 1.33 in DK2, so DK2's
+share of Danish distributed PV is below its population share (46 %). A dated Danish PV unit list
+would settle it (Still open). Sweden and Norway have no observed PV factor to check against.
+
+A tilt of 30° would cut Germany's January/July ratio by 12 %, about the rise against step 13
+(+12.5 %). The addendum kept the farms' rule (|lat| − 5°, facing the equator), because no open
+source in the inputs gives rooftop tilts or azimuths per country. A rooftop tilt is a decision for
+the maintainers, not a fix (`pv_rooftop.py`, `functions.estimate_power_final`). (Step 14: Emil
+decided on 35°, an assumption; see [Step 14](#step-14-curves-rooftop-tilt-time-labels-provenance-coordinates-solar-thermal-trackers).)
+
+### Per-row PV series (internal)
+
+With the per-farm series on (default; `--no-farm-series` turns both off), a month that computes
+solar writes `per-farm-series/{year}/{mm}_{year}_pv_farms.nc`: the as-built power of every utility
+PV row in operation (float32, MW, the row's TZ-scaling multiplier applied and stored), with GEM
+phase and location id (rows of a project share the location id), name, country, area, capacity,
+rating, MWac-equivalent, technology, start year and date, coordinates, source and source id, and
+each area's as-built distributed PV (`distributed_pv_power_mw`, dimension `distributed_area`).
+For the referee's checks: Danish PV across seasons, Belgium and the Netherlands by technology
+(utility rows against `distributed_pv_power_mw`), ENTSO-E's per-unit PV of 100 MW and more.
+Internal like the wind file (`build_release_archives.INTERNAL_NAMES`). Size (compressed): 2015-01
+11.8 MB and 2015-07 17.5 MB for 7 700 rows in operation. Dated rows of the modelled countries grow
+from 8 190 (2015) to 18 346 (2025), 171 000 row-years over 1995–2025 (21 times 2015), so about
+4–5 GB for 1995–2025 (the wind file: about 11 GB).
+
+### Turbine counts from the typical rating (item 7)
+
+Rows without a register count or rating used capacity / the rating of the reference turbine of
+their start year (0.66–8.3 MW), which put 274 turbines in Zeewolde. Now n = capacity / the
+**typical rating of the row's build-year class**: the capacity-weighted mean of capacity / number of
+turbines over the register rows behind the class's specific power (same rows, countries and
+pooling limits; `wind_turbines.RATING_COL`, written by `scripts/build_turbine_typical.py` into
+`data/wind_turbine_typical.csv`; the other columns and the relations are unchanged, byte for
+byte). Onshore: ≤ 2000 847 kW, 2001–2005 1 636, 2006–2010 2 116, 2011–2015 2 654, 2016–2018
+2 987, 2019–2021 3 769, ≥ 2022 5 163; offshore ≤ 2019 5 323, ≥ 2020 11 946 kW. A table without the
+column falls back to the reference turbine.
+
+2025 fleet of the modelled countries: 3 139 farms (122 GW) have rows without count or rating;
+turbines 110 326 → 103 584. Largest changes (GEM farms): Fântânele (Romania, 347 MW) 231 → 164
+(about 139 real), Zeewolde 274 → 222 (about 83 real: its undated GEM phases have imputed start
+years 2000–2003, so the model gives them the ≤ 2000 class, 0.85 MW; a dated open source for the
+repowered farm would fix both), Dogger Bank (a GEM row of 1 200 MW) 145 → 100 (about 95 real), Belwind (165 MW) 72 → 31 (55
+real: the pooled offshore class ≤ 2019 is dominated by later, larger turbines), Ventominho 147 →
+109, Prinses Amalia 52 → 23 (60 real; same reason), Hollandse Kust Zuid/Noord and Borssele about
+91 → 63. Largest increases: new onshore farms of 2023–2025 (reference 6 MW, typical 5.2 MW), e.g.
+Mutkalampi 67 → 78. By country (fallback farms, n before → after): Spain 17 956 → 14 977, Italy
+6 943 → 5 758, Poland 3 234 → 2 907, Portugal 3 250 → 2 586, Netherlands onshore 2 385 → 2 229 and
+offshore 695 → 495, Finland 1 868 → 2 023.
+
+Wake loss 2015 (same QA as step 13, `wake_loss_2015b_*.parquet`, as-built, 345 TWh without wakes):
+2.68 % → 2.59 % (onshore 2.60 → 2.51, offshore 3.17 → 3.11). Fewer turbines per farm means fewer
+wake pairs. Unchanged where every row has a register count or rating (Germany, Denmark, Norway,
+Swedish onshore; the United Kingdom through REPD and the rating relations). Largest changes
+(country, bucket, ≥ 0.5 TWh): Swedish offshore 3.01 → 2.19, Dutch offshore 2.89 → 2.37, Hungary
+3.57 → 3.17, Belgian offshore 3.24 → 2.87, Portugal 4.25 → 3.94, Czech Republic 2.92 → 2.63, Italy
+3.48 → 3.21, Bulgaria 3.46 → 3.19, Spain 3.84 → 3.59, France 2.09 → 2.04.
+
+## Step 14: curves, rooftop tilt, time labels, provenance, coordinates, solar thermal, trackers
+
+The last fixes before the full 1.3.0 run. Tests: `tests/test_step14.py`, plus new cases in
+`tests/test_ens.py`, `tests/test_pv_regional_scaling.py`, `tests/test_ro_review.py` and
+`tests/test_wind_fleet.py`.
+
+### Power curves held at rated power to 25 m/s (A1, A2)
+
+Two turbine_models tables of `functions.map_turbine_model` end before cut-out: Vestas V47 at
+17.91 m/s and GE 1.5 MW at 21.45 m/s, both at rated power. The raw curve, the smoothing and the
+wind-axis scaling took the end of the table as cut-out, so the smoothed farm curve fell early:
+V47 0.486 of rated at 18 m/s and 0.212 at 20 m/s, GE 0.716 at 20 m/s and 0.300 at 23 m/s. GE's
+table also has negative values (−0.23 % of rated, about −3.5 kW), and the step-13b country series
+had 123 negative wind values in 2015-01 (as low as −0.89 MW).
+
+`functions.turbine_power_table` is now the one place that reads a table. It clips power at 0, and
+a table that ends below 25 m/s (`CURVE_HOLD_TO_MS`) at 95 % of rated or more gets the point
+(25 m/s, rated). The raw curve (`estimate_wind_power`), the smoothing (`generate_farm_power_curve`,
+`multi_turb_curve`), the register mode's wind-axis scaling and the wake Ct (`wind_model.CurveBank`)
+all read it. Of the eight curves `map_turbine_model` returns, only V47 and GE change: the IEA 3.4,
+NREL 6 and 8.3 MW tables already end at 25 m/s at rated power, and the 2.3, 4 and 5.5 MW tables
+drop to 0 at 25 m/s. After the fix, V47 gives 0.995 of rated at 18 m/s, 0.971 at 20 and 0.755 at 23;
+GE gives 0.991, 0.967 and 0.752. Every curve now falls only from the smoothing near the 25 m/s
+cut-out (all of them 0.74–0.76 at 23 m/s). Not changed: V47's table starts at 4.17 m/s with
+11.8 kW and IEA 3.4 MW's at 3.0 m/s with 51.6 kW (no zero point below cut-in).
+
+The start-year equality test compares the start-year mode with the same tables on both sides. The
+wake test (`tests/test_wakes.py`) reads `turbine_power_table` on both sides and runs on the 2.3 MW
+curve, which the fix does not change.
+
+### Rooftop tilt 35° (A3, an assumption)
+
+Emil's decision: distributed (rooftop) PV uses a fixed system facing the equator at a tilt of 35°
+(`config.PV_ROOFTOP_TILT_DEG`; `None` gives |lat| − 5°, the fixed utility farms' rule, as in step
+13). `functions.estimate_power_final` has an optional `surface_tilt`. Utility farms are unchanged
+(|lat| − 5°, or trackers). **35° is an assumption**: no open source in the inputs gives rooftop
+tilts or azimuths per country. The value is in the attribute `rooftop_tilt_deg` of
+`pv_power_mw_distributed` and in the recorded settings (`pv_rooftop_tilt_deg`).
+
+Effect on the distributed energy, as built, against |lat| − 5° (all areas): January 2015 −1.8 %
+(Germany −3.3 %, France −2.8 %, Italy −1.6 %, Spain +0.4 %, Netherlands −4.9 %, Poland −3.5 %, DK2
+−6.9 %, SE3 −5.7 %; range −9.0 to +5.4 %), July 2015 +3.5 % (Germany +5.2 %, France +3.5 %, Italy
++1.5 %, Spain −0.4 %, UK +6.0 %, Netherlands +5.9 %, Poland +5.6 %, SE3 +9.2 %; range −3.2 to
++12.2 %). This replaces the step-13 addendum's "the model keeps the farms' rule".
+
+### Solar time labels (A4; comments and docs only)
+
+The value labelled t is the mean over the hour [t, t + 1 h) for solar (CERRA's radiation at valid
+time t is the mean over (t − 1 h, t]; the PV model shifts it by −1 h), and the instantaneous value at
+valid time t for wind. This is what the code did. Step 13's attribute `wind_time` (`WIND_TIME_NOTE`)
+said that solar carries "the valid time of the hourly accumulation", which is the end of the hour,
+and the comment block above it said the same. Both are corrected, and the docstrings of
+`estimate_power_final` and `estimate_csp_power_final` now state the label. The data do not change. A test (`_changed_labels`) checks that halving the
+radiation at valid time 13:00 changes only the value labelled 12:00, for PV and CSP.
+
+### Global horizontal irradiance below 10 W/m² (A5)
+
+The paper says values below 10 W/m² are filtered out, but the code raised every value between 0 and
+10 W/m² to 10 W/m². Now they are set to 0 (`config.PV_MIN_IRR_RULE = "zero"`; `"raise"` gives step 13). Effect, against "raise":
+rooftop energy −0.27 % in January 2015 and −0.02 % in July; a sample of 1 219 utility rows −0.17 % in
+January (by area 0 to −2.9 %, Finland the largest) and −0.01 % in July.
+
+### Provenance and the resume check (A6)
+
+Every month file (country series, grid, per-farm series) has the attributes
+`cerfres_version` (`config.CERFRES_VERSION`, 1.3.0), `cerfres_git_commit` (`provenance.git_commit`:
+the 12-character HEAD, with `+changes.<hash>` when the tree differs from HEAD; "unknown (no git)"
+or "unknown (not a git repository)" otherwise, never an error), `cerfres_snapshots` (the dates of
+the register snapshots and the GEM tracker files) and `cerfres_settings` (JSON: wind turbines,
+wakes, turbine relations, phase period, fleet sources, synthetic history, regional scaling, PV
+fleet sources, TZ drop, distributed profile and box size, rooftop tilt, the low-irradiance rule, the
+solar-thermal model, the tracker latitude, `--pv-from`; from step 15 also the CSP towers and the
+year-only start and end days), plus some of them one by one. The snapshots
+are pinned in `config.py` (MaStR, Géorisques, ODRE, REPD, VBK, ENS and NVE 2026-12-05; the full
+official tables 2026-12-07, from step 15 2026-12-19), so a rerun does not take a newer download by accident.
+
+`run_pipeline.py` prints the fingerprint at the start and refuses (exit 3) to resume a root whose
+finished months have another commit, version, snapshot or setting; a month without the attributes
+counts as different. `--allow-mixed` overrides it.
+
+### Coordinate errors (A7)
+
+The ENS row "265 - Roskilde" (a 2025 phase) lies in the North Sea, 87 km off Jutland's west coast,
+far from Roskilde. An audit of every register row that counts (in operation in some month, or in
+the 2025 fleet) looked for points outside their country, points far from the other rows of their
+admin unit, and points shared by three or more projects.
+
+- **ENS** (`fleet_ens.fix_coordinates`, in `prepare`): an onshore turbine more than 50 km from the
+  capacity-weighted median of its municipality's onshore turbines (municipalities with at least 3)
+  and more than 20 km from every other onshore turbine (the municipality's other far-off turbines
+  do not count) is moved to that median; the turbine report has `coord_fix`. Four turbines,
+  3.6 MW: the two Roskilde turbines (0.45 MW, now in DK2), one 2026 turbine of Ringkøbing-Skjern
+  placed at sea south of Rømø, and a Lolland turbine of 1986–2003 placed in the Kattegat. Kept: the
+  test field at Østerild, where turbines registered to the makers' municipalities (Ikast-Brande,
+  Aarhus) stand among others. Bornholm's turbines lie outside the simplified DK2 polygon, so they get a warning but are placed in DK2, the nearest zone (correct).
+- **GEM placeholders** (`data/wind_fleet_corrections.csv`, Latitude and Longitude with Replaces;
+  each row moved to the capacity-weighted median of the GEM farms of its own admin unit that have
+  a point of their own, since the real site is not known):
+  - Romania, 851.9 MW: nine operating rows at Romania's centre (45.99 N 24.69 E, where GEM puts 22
+    projects; `ro_review.CENTROIDS`) to the median of their county, Tulcea or Constanța: Adamdel
+    (484 MW, undated), Alpha Wind Nord 1 and 2, Baia Holrom, Casimcea Verbund, Casimcea, Cee
+    Nicolae Bălcescu, Corugea, Sălbatica 2. Stejaru (34 MW), which `ro_review` notes as placed in
+    Teleorman, far from its county, goes to Tulcea's median. The Romanian review had left them because the
+    corrections had no coordinate field then; years, MW and status stay as reviewed.
+  - Italy, 0.37 GW: eight Sicilian farms at Italy's centre (42.64 N 12.67 E) to Sicily's median, four
+    Daunia farms (Faeto, Troia, Carluva, Ciponte) placed near Lecce to Apulia's, three Fortore farms
+    (Baselice, Foiano, Montefalcone) placed in Naples to Campania's.
+  - Netherlands, 285 MW: Westermeerwind phase 2 (the dyke turbines of Windpark Noordoostpolder) had
+    the North Sea point that phase 1 had before step 7, and now gets phase 1's corrected point.
+- **Left as they are** (the error is clear, the right point is not): Poland, Gniew, Wielowieś and
+  Dolice (136 MW) at one point in West Pomerania; Czech Republic, three farms (42 MW) at the country
+  centre; Ukraine, four farms (156 MW) at Mykolaiv; Italy, Lucus Power and Parco La Rocca (30 MW,
+  no admin unit); Romania, Ventus Nord-2 (69 MW, no admin unit) and Gebelesis Erg (70 MW, about
+  45 km off). Rows on the Canaries, Madeira and Greek islands lie outside the simplified polygons but
+  are correct.
+
+### Solar thermal (B8, Emil's decision: CSP by default)
+
+GEM's "Solar Thermal" rows (58 rows in operation in December 2025, 2 436 MWac: Spain 53 rows,
+2 410 MW; Italy 10 MW, France 9.9 MW, Denmark 5.5 MW, all small plants) are modelled
+with `functions.estimate_csp_power_final` by default (`config.PV_SOLAR_THERMAL_MODEL = "csp"`;
+`"pv"` gives the PV model, as up to step 13): power = min(DNI / 900 W/m² × capacity, capacity), DNI
+from the same Erbs decomposition, 0 when the sun is more than 85° from the zenith. Solar position,
+zenith cap, the low-irradiance rule, the time label (shift −1 h) and the 3-h smoothing are the same
+as for PV (tested). The capacity is the row's MWac times its rating factor, as for PV.
+
+**What the model leaves out**: thermal storage (most Spanish plants have several hours), so there is
+no output after sunset; also the collectors' optical and incidence-angle losses, so winter output is
+too high (2015-01 below). (Step 15 adds the incidence angle of a north-south trough.) The rows stay in `pv_power_mw` (country series, grid, per-row series), and
+the variables' attributes `solar_thermal` and `description` say so.
+
+Official PV series (REE's "Solar fotovoltaica", Eurostat's PV) hold no solar thermal, so with the
+CSP model these rows are left out of the PV totals the model matches: out of the official residual's
+U(t) (`pv_distributed.pv_rows` and `csp_mask`), so distributed PV is the official PV minus the
+utility PV rows only, and out of the TZ / regional scaling (`pv_regional_scaling.apply(hold=...)`).
+Before this fix (found in the step-14 trials) the Spanish CSP rows carried the regional PV
+multipliers (0.53 to 3.0) and took part in the regional sums. Now their multiplier is 1, and Spain's PV rows
+alone are scaled to REE's PV targets. Spain's distributed PV does not change (0 in 2015, 3 251 MWac in July 2023,
+9 002 MWac in December 2025): the PV rows now carry the part of REE's PV total that the
+solar-thermal rows carried before, and the solar-thermal plants come on top. Under the PV option, U(t) and the scaling include them as
+before.
+
+### Trackers only south of 47 N (B9, Emil's decision; 47 N is an assumption)
+
+The default mounting rule made a farm of more than 50 MW started from 2019 a single-axis tracker
+everywhere. It now applies only south of `config.PV_TRACKING_MAX_LAT = 47.0` (degrees N; `None` gives
+the old rule); further north such farms are fixed-tilt unless the register itself says tracking.
+**47 N is an assumption**: there is no register of mounting types for most countries. The
+latitude is in the recorded settings and in the attribute `mounting`.
+
+July 2023, farms switched to fixed tilt and their energy change (MWac × multiplier, GWh), at 47 N /
+at 50 N: Germany 1 335 MW, −48.1 / 1 269 MW, −45.6; Ukraine 1 639 MW, −75.6 / none; Poland 1 019 MW,
+−37.5 / the same; Hungary 930 MW, −40.0 / none; Denmark 728 MW, −23.8 / the same; Netherlands
+386 MW, −12.7 / the same; Ireland 280 MW, −8.5; Belgium 240 MW, −8.3; France 234 MW, −8.9 / none;
+Lithuania 195 MW, −7.7; UK 116 MW, −3.9. Unchanged: Spain (8 089 MW of trackers), Italy, Portugal,
+Greece, Bulgaria, Romania, North Macedonia, Albania. The line cuts through France, Hungary and
+Ukraine, where large farms on both sides of it are common. No country's fleet clearly contradicts
+47 N with the data at hand, so it is kept as decided. A register of mounting types (Hungary's
+and Ukraine's large farms in particular) would settle it.
+
+### Trials (C10, C11)
+
+Eight full months with the final defaults, one after the other, by `scripts/run_pipeline.py` from a
+frozen clone (`/tmp/nab015_step14/frozen_trial2`: HEAD 33e25c44025e with the working tree copied
+over it; recorded commit `33e25c44025e+changes.ad9c4f3f82`) into the new root
+`uncalibrated-v1.3-step14-test`, with `--threads 2 --n-jobs-pv 2 --nice 12`, on cyclone2 next to
+another job of the account (about 6 cores). The trials are also the frozen-copy check (C11): the
+clone held the untracked files the run reads (`data/wind_turbine_relations.csv`,
+`data/wind_turbine_typical.csv`, `provenance.py`, `pv_rooftop.py`, `wind_farms.py`, `wind_model.py`,
+`wind_turbines.py`), and nothing was read from the working tree.
+
+| Month | Run time (min) | Peak (GiB) | Hours | PV (GWh) | of which CSP | Wind (GWh) | PV CF min / median / max | Wind CF min / median / max |
+|---|---|---|---|---|---|---|---|---|
+| 2015-01 | 33.6 | 46.75 | 744 | 4 253 | 320 | 39 963 | 0.011 / 0.062 / 0.181 | 0.179 / 0.379 / 0.620 |
+| 2015-07 | 32.5 | 46.79 | 744 | 14 273 | 666 | 22 938 | 0.189 / 0.232 / 0.314 | 0.097 / 0.155 / 0.348 |
+| 2023-07 | 30.7 | 46.84 | 744 | 40 025 | 692 | 51 564 | 0.162 / 0.221 / 0.344 | 0.119 / 0.197 / 0.497 |
+| 2025-12 | 31.6 | 46.94 | 744 | 15 443 | 157 | 83 356 | 0.001 / 0.039 / 0.129 | 0.122 / 0.356 / 0.644 |
+| 1995-01 | 30.9 | 46.64 | 744 | 0.4 | 0 | 312 | – | 0.390 / 0.394 / 0.408 |
+| 1996-02 | 30.3 | 43.98 | 696 | 0.8 | 0 | 393 | – | 0.263 / 0.290 / 0.365 |
+| 2005-01 | 31.7 | 46.64 | 744 | 44 | 0 | 11 089 | 0.037 / 0.045 / 0.053 | 0.129 / 0.447 / 0.602 |
+| 2012-06 | 34.3 | 45.32 | 720 | 8 980 | 522 | 14 236 | 0.170 / 0.213 / 0.307 | 0.062 / 0.180 / 0.302 |
+
+Capacity factors are per country with more than 50 MW; energy is the as-built series, all areas.
+
+**Checks, every month.** Exit code 0 at the first attempt (2015-01 has an earlier attempt in
+`status.tsv`, exit −15: stopped by hand after 18 min, before the solar-thermal scaling fix of B8 was
+made; no file of it was kept). No NaN and no negative value in the country series, the per-farm
+series or the grid. The hours are the month's (01:00 of day 1 to 00:00 of the next month). Utility
+PV rows plus distributed PV equal the area series to 0.002 MW; the grid sums equal the 2025-fleet
+series to 4.4 × 10⁻⁹ of the peak. The wind farm series equal the area series to 10⁻⁴ MW, except
+between SE2 and SE3 (2023-07 up to 71 MW, 2025-12 up to 97 MW, Sweden's total equal): a farm whose
+register rows lie on both sides of the border (Vindbrukskollen project TIO877, 286 MW, about 30 % of
+its output in SE2; TIO566, 30 MW) carries the zone of its largest row in the farm series, while the
+area series splits it by row. Steps 13 and 13b give the same; the farm series is internal (README).
+
+**Logs.** Only zone-polygon warnings (the ENS turbines and two solar projects on Bornholm, outside
+the simplified DK2 polygon, given DK2, which is correct; planned Swedish offshore farms and Hywind
+Tampen, given the nearest zone) and "no actual production data" for areas ENTSO-E does not cover. No
+traceback, no memory retry.
+
+**Capacity against the official totals** (year-end values interpolated by month; national, then
+Eurostat, Energy-Charts, ENTSO-E; values marked "not used in QA" left out; PV without solar thermal,
+MWac, compared as AC, or as DC with × 1.25 where the table says DC). Outside ±15 %:
+
+- 2015-01: wind Croatia 1.22, Finland 1.53, Lithuania 1.24, North Macedonia 2.00, Poland 1.33,
+  Ukraine 0.38; PV Netherlands 0.82 (1.03 as DC), Slovenia 1.16, Ukraine 2.32, UK 1.20 (DESNZ, DC;
+  0.96 as AC). All as in step 13b.
+- 2015-07: wind Finland 1.18, Ukraine 0.37; PV Denmark 1.18 (Energy-Charts), Netherlands 0.82,
+  Poland 0.72 (51 against 70 MW), Ukraine 2.29.
+- 2023-07: wind Kosovo 1.98 (Eurostat 68 MW; ENTSO-E and Energy-Charts 136–140 MW, the model
+  135 MW), Moldova 0 (Eurostat 116 MW: GEM has no Moldovan wind farm in operation, only two cancelled
+  ones), North Macedonia 1.26; PV Bulgaria 1.30, Italy 0.82 (1.03 as DC), Slovakia 1.72 (Eurostat
+  0.58 GW, Energy-Charts 0.84–1.10 GW).
+- 2025-12 (for most countries only Energy-Charts and ENTSO-E give 2025): wind Bosnia and
+  Herzegovina 0.76 (244 against 320 MW) and Montenegro 0.69 (118 against 170 MW): GEM's February 2026
+  edition lacks the newest farms; PV Italy 2.94, Croatia 1.46, Albania 1.40, Serbia 1.27, Romania
+  1.24, against Energy-Charts or ENTSO-E PV totals far below Eurostat's (Italy at the end of 2024:
+  Eurostat 35.4 GW, Energy-Charts 8.9 GW; the model 35.0 GW). Against Eurostat's end of 2024: Italy
+  0.99, Croatia 1.00, Albania 1.11.
+- 2005-01: wind Austria 1.22, Greece 1.25, Ireland 1.21, Italy 1.32, Poland 1.30, Portugal 1.45,
+  Spain 1.20, UK 1.21, Ukraine 0.60. Mostly the rule that a row with only a start year counts from
+  1 January, so January holds the whole year's new farms while the official value is the year before's
+  end (Spain: 10.1 GW in the model in January 2005, about 10.0 GW official at the end of 2005). Fixed
+  in step 15 (such rows start on 1 July).
+- 2012-06: wind Croatia 1.17, Latvia 1.20, Romania 1.25, Ukraine 0.26; PV Netherlands 0 (official
+  218 MW; also 0 in v1.3: Dutch PV is 0 up to November 2012), Ukraine 2.11.
+- 1995-01 and 1996-02: none; the official tables give no value before 2000 for Germany, the UK,
+  Spain and Sweden. Germany has 355 MW in January 1995 and 828 MW in February 1996; the synthetic
+  retired farms are fitted from 2000 on and follow MaStR's commissioning shape, so the 1990s are
+  probably too low (not checked against a source in the repository). Step 15 adds AGEE-Stat's
+  1990–1999 values and fits them: 635 MW in January 1995.
+
+Capacity factors outside the expected ranges: Albania PV July 2023 0.344 (Karavasta, 112 MWac, a
+single-axis tracker at 40.9 N, 0.36: plausible) and Finland PV December 2025 0.001 (below).
+
+**Effect of step 14 by country** (as-built energy against step 13b, same months; 2025-12 and the
+older months have no step-13b file):
+
+| | 2015-01 | 2015-07 | 2023-07 |
+|---|---|---|---|
+| PV, all | +6.8 % | +7.1 % | +3.5 % |
+| Wind, all | +1.2 % | +0.4 % | +0.2 % |
+| PV Spain | +51.2 % | +68.0 % | +12.2 % |
+| PV Germany | −3.1 % | +3.8 % | +3.3 % |
+| PV Sweden / Finland / Norway | −7.7 / −2.1 / – | +8.7 / +10.6 / – | +8.2 / +9.5 / +9.5 |
+| PV Ireland | −9.2 % | +6.2 % | −10.3 % |
+| PV Ukraine / Hungary / Denmark | −0.1 / −1.9 / −4.0 | 0.0 / +2.0 / +3.2 | −7.8 / −2.5 / −1.9 |
+| PV other countries | −4.2 to +1.3 % | −1.5 to +5.6 % | −1.5 to +4.9 % |
+| Wind Romania | +8.3 % | +9.7 % | +11.8 % |
+| Wind Italy | +2.6 % | +5.5 % | +2.2 % |
+| Wind Denmark | +4.6 % | +0.3 % | +0.1 % |
+| Wind other countries | −0.4 to +2.0 % | 0.0 to +0.9 % | −0.4 to +0.3 % |
+
+PV: Spain from the solar-thermal rows (B8); elsewhere the 35° rooftop tilt (less in winter, more in
+summer, most in the north, where |lat| − 5° was steeper) and, in July 2023, the trackers north of
+47 N set to fixed tilt (Ireland, Ukraine, Hungary, Denmark). Wind: Romania and Italy from the moved
+placeholder points, Denmark (January) and the rest from the V47 and GE curves at high wind speed.
+Against ENTSO-E, the median |ln(model / observed)| over the observed areas: PV 0.487 → 0.476
+(2015-01), 0.157 → 0.124 (2015-07), 0.435 → 0.418 (2023-07); wind 0.194 → 0.227, 0.209 → 0.207,
+0.229 → 0.222. The wind rise in 2015-01 is the median moving from DK1 to SE1: Danish wind, already
+too high, rose by 4–5 % (DK1 1.16 → 1.22, DK2 1.21 → 1.26), while the hourly correlation rose (DK1
+0.967 → 0.977, DK2 0.956 → 0.975); Romania 0.87 → 0.94.
+
+**Spain against ENTSO-E** (solar; ENTSO-E's Spanish solar includes solar thermal). "Before" is the
+same code with `PV_SOLAR_THERMAL_MODEL = "pv"` (the solar-thermal rows as PV, in U(t) and in the
+scaling, as up to step 13), so it isolates the decision; "after" is the trial:
+
+| Month | ENTSO-E (GWh) | Before: GWh, ratio, hourly r | After: GWh, ratio, hourly r |
+|---|---|---|---|
+| 2015-01 | 663 | 621, 0.937, 0.964 | 939, 1.407, 0.971 |
+| 2015-07 | 1 743 | 973, 0.558, 0.961 | 1 634, 0.937, 0.976 |
+| 2023-07 | 5 202 | 6 113, 1.175, 0.974 | 6 863, 1.319, 0.978 |
+| 2025-12 | 2 237 | 3 587, 1.603, 0.984 | 3 720, 1.663, 0.984 |
+
+Spain's distributed PV is the same before and after (0 in 2015, 3 251 MWac in July 2023, 9 002 MWac
+in December 2025): before, the solar-thermal rows carried part of REE's PV total; now the PV rows
+alone are scaled to it and the solar-thermal plants (2.3–2.4 GW) come on top. The correlation is the
+same or better in all four months. The energy is much better in July 2015 and worse in the winter
+months and in July 2023: the CSP model has no collector losses (too high in winter), and Spain's PV
+was already too high in 2023 and 2025 before step 14.
+
+**New findings in the trials, not changed:**
+
+- PV and CSP are 0 when the sun is more than 85° from the zenith (the night mask of
+  `functions.estimate_power_final` and `estimate_csp_power_final`). Around the winter solstice the
+  sun stays below 5° north of about 61.6 N and rises above it only briefly at 60 N. Northern
+  December PV is too low: December 2025 Finland 0.24 of ENTSO-E (capacity factor 0.001; v1.3 0.09),
+  Estonia 0.46. Small in energy. (Step 15: the cut-off is only a minor part of Finland's low
+  value; see "The 85° cut-off and Finnish December PV".)
+- Dutch PV is 0 up to November 2012 (also in v1.3; official about 0.1–0.2 GW). Step 15: from
+  December 2008 on, Eurostat's totals.
+- Moldova has no wind in the model (GEM lists no Moldovan farm in operation; Eurostat 116 MW in
+  2023).
+- The SE2/SE3 farms of the internal farm series, above.
+
+## Step 15: mid-year start, CSP incidence angle, Dutch PV before 2012, German wind 1990–1999
+
+Four fixes before the full 1.3.0 run, all decided by Emil (19 December 2026). Nothing was tuned
+against ENTSO-E production.
+
+### Rows with only a start year start on 1 July (fix 1)
+
+A wind or PV row without a Start date now starts on **1 July** of its Start year
+(`config.FLEET_YEAR_ONLY_START = "07-01"`; `wind_fleet.operating_period`, `_year_day`,
+`year_only_days`). To step 14 it started on 1 January, so each January held the whole year's new
+farms. Rows with a Start date are unchanged; a row with only a Retired year still ends on
+31 December (`config.FLEET_YEAR_ONLY_END = "12-31"`). Both values are in the attributes'
+`cerfres_settings` (`fleet_year_only_start`, `fleet_year_only_end`), so the resume check refuses a
+root of the old rule. Rows with only a start year, in the tables as loaded (every country and
+status): wind 15 913, PV 47 091. No row has both a year-only start and a year-only retirement in the
+same year, so no row gets an empty period under either end option.
+
+What used the old rule, checked one by one:
+
+- The fleet on 31 December (QA, `fleet_date`, `wind_regional_scaling` targets, synthetic history,
+  `in_fleet_2025`, `in_pv_fleet_2025`) does not change: a year-only row is in operation on
+  31 December of its start year under both rules. Wind and PV year-end fleets, every official
+  comparison 1990–2025 (840 wind, 604 PV values): identical (tested in
+  `test_year_only_start_keeps_year_end_fleets`). The December 2025 fleet is the same.
+- `wind_regional_scaling`: its estimate rows have explicit Start dates and are compared at year
+  ends: unchanged.
+- PV regional multipliers and the distributed residual are monthly (`active_matrix`,
+  `utility_monthly_ac`): the targets and the official series are unchanged, so the country totals
+  stay on them; within a year the capacity moves between the real rows and the fallback copies.
+  Fallback copies of the nearest later rows now end on 30 June where the next real row starts on
+  1 July; grid carrier rows keep their total (capacity × multiplier) but their nominal capacity
+  (the most they carry in any month) changes.
+- Wake grouping: monthly, from the rows in operation, so it follows.
+- Corrections (`data/wind_fleet_corrections.csv`): the start years set for timing (Prinses Amalia
+  2008, G100000920042 2016, Borssele III and IV 2020) still fit; none changed.
+- Additions (`data/wind_fleet_additions.csv`): a "YYYY" start now starts on 1 July, like a GEM row.
+
+**Result** (all countries but Germany, Denmark, the UK, Sweden and Norway, whose registers give
+dates; mean capacity of the year, from the 15th of each month, against the mean of the official
+values at the end of the year before and of the year; country-years with official above 50 MW;
+MAE = sum of |model − official| / sum of official):
+
+| Wind | 2001–2008 | 2009–2014 | 2015–2020 | 2021–2025 |
+|---|---|---|---|---|
+| 1 January (to step 14): sum ratio / MAE | 1.081 / 10.3 % | 1.026 / 5.4 % | 1.012 / 3.7 % | 1.020 / 3.1 % |
+| 1 July: sum ratio / MAE | 0.984 / 2.4 % | 0.987 / 2.0 % | 0.988 / 1.7 % | 0.996 / 1.0 % |
+
+| PV | 2009–2014 | 2015–2020 | 2021–2025 |
+|---|---|---|---|
+| 1 January | 1.048 / 5.4 % | 1.026 / 8.9 % | 1.010 / 4.7 % |
+| 1 July | 1.031 / 3.6 % | 1.019 / 8.4 % | 1.007 / 4.6 % |
+
+PV gains less: most of its capacity follows monthly targets or official series that do not depend
+on the rule. Largest changes (year mean / official): wind Cyprus 2011 1.24 → 0.62, Romania 2010
+2.02 → 1.07, Austria 2003 1.57 → 1.00, Serbia 2019 1.53 → 1.00, Bulgaria 2010 1.40 → 1.00, Estonia
+2024 1.33 → 0.99; PV Romania 2013 2.30 → 1.15, Ukraine 2019 1.58 → 1.06. (Scripts:
+`/tmp/nab015_step15/s15_cap.py` and `s15_capan.py`, not in the repository.)
+
+**Retired year on 30 June, measured only.** With `FLEET_YEAR_ONLY_END = "06-30"` the wind sums and
+MAE are the same to the third decimal (2021–2025 sum 0.996 → 0.997); 296 wind rows and 9 893 PV
+rows (every country) have only a retired year. It moves six wind year-end values (Portugal
+2013 −292 MW, 2014 −34, 2017 −23; Romania 2015 −27; Sweden 2016 −10, 2018 −11), because the rows
+would no longer be in the fleet on 31 December of their last year, and no PV value. The default
+stays 31 December.
+
+### CSP: the angle of incidence on a north-south trough (fix 2)
+
+`functions.estimate_csp_power_final` now takes the DNI on the aperture of a parabolic trough with a
+horizontal north-south axis, DNI × cos θ with cos θ = √(1 − (sin z · cos A)²) (z zenith, A
+azimuth; `csp_incidence_factor`), before the division by 900 W/m²; no other loss factor. GEM gives
+no receiver type (every row is "Solar Thermal"; no column names towers), so Spain's three power
+towers are named in `config.CSP_TOWER_IDS` by GEM phase ID and get no factor (two-axis
+heliostats): PS10 (G100000828037, 11 MW), PS20 (G100000828038, 20 MW) and Gemasolar
+(G100000827735, 19.9 MW). Every other solar-thermal row gets the factor, also the few linear Fresnel
+plants (Puerto Errado 1 and 2, Rende, the Sicilian MS-LFR plants), whose mirror lines also run
+north-south. The tower list is in `cerfres_settings` (`csp_towers`). cos θ is 1 with the sun due
+east or west and cos z at solar noon, so the factor cuts winter output most.
+
+**Result** (trial months, step 14 → step 15; Spain's PV includes the CSP rows, as ENTSO-E's Spanish
+"Solar" does):
+
+| Month | CSP energy, all rows (GWh) | Spain PV (GWh) | ENTSO-E (GWh) | Ratio | Hourly correlation |
+|---|---|---|---|---|---|
+| 2015-01 | 319.9 → 198.5 (−38 %) | 938.9 → 819.4 | 662.9 | 1.407 → 1.228 | 0.971 → 0.971 |
+| 2015-07 | 666.2 → 652.1 (−2 %) | 1 634.0 → 1 619.4 | 1 743.3 | 0.937 → 0.929 | 0.976 → 0.977 |
+| 2025-12 | 157.2 → 91.9 (−42 %) | 3 720.4 → 3 658.7 | 2 237.5 | 1.663 → 1.635 | 0.984 → 0.985 |
+
+Winter output falls by about 40 %, summer output hardly changes; Spain's January PV is still too
+high (no storage and no other collector loss; Spain's PV was already too high in December 2025
+before step 14).
+
+### Dutch PV before 2012 (fix 3)
+
+Dutch PV was 0 until November 2012: `data/pv_regional_targets.csv` began on 31 December 2012
+(CBS's provincial tables), and no remaining Dutch row was in operation before, so the held
+multiplier had nothing to scale. Eurostat gives 59, 69, 90 and 149 MW at the ends of 2008–2011;
+its 2012 value (287 MW) equals CBS's (287.5 MWp), so the series join. `scripts/build_pv_targets.py`
+now extends the national total back with Eurostat's values from the official PV table
+(`early_national_totals`), times the same sigma (0.3040: CBS total less the model's distributed
+PV) and shared by province as CBS's 2012 shares; the distributed row is treated as before (the
+model adds it per raw utility MW). The file gains 48 rows (2008–2011, 12 provinces), source
+"Eurostat nrg_inf_epcrw total PV x sigma 0.3040 ..., shared by province as CBS 2012"; every other
+row is unchanged. Where no real row is in operation yet, the fallback places the target at copies
+of the next rows or at the province point (step 4 of `pv_regional_scaling`).
+
+**Before the first official value** (31 December 2008) there is still no target, so Dutch PV is 0
+up to November 2008 and rises with the targets from December 2008. Eurostat's file has Dutch PV
+back to 1990 (2 MW in 1995, 13 in 2000, 54 in 2007), but the official table keeps Eurostat from
+2008 (`EUROSTAT_FIRST_YEAR`), so these are not used.
+
+**Other countries with the same gap.** A country whose official series begins with a value at the
+end of a year and that has no utility row in operation before it has 0 PV in the months before
+that value (the residual's D(t) before the series is U(t) × D/U of the first month). In the model
+(months with ≤ 0.5 MW while the official value is above 5 MW, 1 July rule): Italy January–November
+2008 (Eurostat 110 MW at the end of 2007, 483 at the end of 2008), Belgium January–November 2009
+(386 MW at the end of 2009; Eurostat has no earlier value), Austria, Czech Republic, Finland,
+Greece, Luxembourg, Sweden, Slovakia and Switzerland in the first year of their series (6–40 MW),
+France January–June 2008 (64 MW), the UK 2008–2009 (23–27 MW), and Lithuania 2012, Serbia 2014,
+Romania 2012–2013, Norway 2017–2018 and Bosnia and Herzegovina 2017 (official 6–68 MW, first farms
+later in the year). None is changed in step 15; Eurostat's earlier years would close Italy's,
+France's and the UK's (a change of `EUROSTAT_FIRST_YEAR`, which reaches every Eurostat country).
+
+### German wind 1990–1999 (fix 4)
+
+AGEE-Stat's onshore values for the ends of 1990–1999 (Table 4: 55, 106, 174, 326, 618, 1 121,
+1 549, 2 089, 2 877, 4 435 MW; checked against the file) are added to
+`fetch_official_capacity.AGEE_WIND_DE`, and the full tables are written to a new folder,
+`official_capacity/tables/2026-12-19/` (wind 2 809 rows; PV identical to 2026-12-07, which is kept);
+`config.OFFICIAL_CAPACITY_FULL_DATE` now pins 2026-12-19, and `data/official_wind_capacity.csv`
+gains the ten rows (2 081 rows).
+
+The synthetic history fits the years before the peak to the gap as well
+(`SyntheticHistory.pre_peak = "gap"`, `fleet_mastr.history()`): before the peak, a
+non-decreasing least-squares fit of G(y) (clipped to 0 and to F(peak)); the builds are its steps
+(the first year's level spread over the years before by MaStR's commissioning shape), and the peak
+year builds the rest of F(peak). From the peak on nothing changes (non-increasing fit, oldest first).
+The peak year is chosen by the fit as before and is now **2009** (3 146 MW; it was 2000 with
+2 942 MW): with the gap followed before the peak, 2009's level fits best. 316 rows, 3 146 MW built
+from 1989, removed 2010–2019 as before.
+
+Onshore on 31 December, with synthetic / official: 1990–2001 1.000 (to step 14: 1995 0.715, 1999
+0.957, 2000 1.068, 2001 1.022), 2002 0.990 (0.987), 2003 1.006, 2005 0.998 (0.995), 2008 1.003,
+2009–2018 1.000. Every year from 2000 is within ±2 % (largest 1.0 %, 2002; before 1.3 % and
+2000 +7 %). Mean of the year (MW; mean of the two official year ends in brackets): 1995 858 (870),
+1997 1 794 (1 819), 1999 3 516 (3 656), 2000 5 162 (5 266); to step 14 0.56, 1.43, 3.22 and 5.27 GW.
+
+### The 85° cut-off and Finnish December PV (docs correction)
+
+The step 14 trials put Finland's December 2025 PV at 0.24 of ENTSO-E and blamed the 85° night
+mask. That is only a minor part. Under clear sky (pvlib Ineichen, hourly, the sun at mid-hour as in
+the model) the mask removes 17 % of December irradiation in Helsinki, 18 % in Turku, 53 % in
+Tampere, 98 % in Vaasa and all of it in Oulu (the sun never rises more than 3° there). The other
+parts:
+
+- CERRA's December radiation is low: the mean GHI of December 2025 is 3.5 W/m² in Helsinki, a third
+  of clear sky (10.1 W/m²); 2.0 in Tampere, 0.3 in Oulu. Whether CERRA is too low against
+  measurements was not checked (no Finnish radiation measurements in the repository).
+- The 10 W/m² rule (0 < GHI < 10 set to 0): in December 2025 it removes 13 % of CERRA's
+  irradiation in Helsinki, 24 % in Tampere and 80 % in Oulu (275 of Helsinki's 348 hours with sun
+  are below 10 W/m²); together with the mask 26 % in Helsinki and 68 % in Tampere.
+- ENTSO-E's Finnish solar is probably Fingrid's estimate rather than metered output (most Finnish
+  PV is behind the meter), but this could not be confirmed from the repository or without web
+  access in step 15.
+
+The cut-off is not changed. (Script: `/tmp/nab015_step15/s15_fi.py`.)
+
+### Trials
+
+Seven full months from a frozen clone (`/tmp/nab015_step15/frozen_trial`: HEAD 33e25c44025e with
+the working tree copied over it; recorded commit `33e25c44025e+changes.ddc1b11f23`) into the new
+root `uncalibrated-v1.3-step15-test`, by `scripts/run_pipeline.py` with `--threads 2
+--n-jobs-pv 1 --nice 12 --mem-cap-gb 94 --min-free-gb 45`, two drivers at once on cyclone2
+(1995-01, 2005-01, 2015-01 and 2025-12 in one, 1999-07, 2011-06 and 2015-07 in the other). Every
+month ran in one attempt; `--n-jobs-pv 1` does not lower the peak (46.9 GiB, as with 2).
+
+| Month | Run time (min) | Peak (GiB) | Hours | PV (GWh) | of which CSP | Wind (GWh) | PV CF min / median / max | Wind CF min / median / max |
+|---|---|---|---|---|---|---|---|---|
+| 1995-01 | 32.6 | 46.64 | 744 | 0 | 0 | 389 | – | 0.382 / 0.394 / 0.408 |
+| 1999-07 | 32.7 | 46.63 | 744 | 5 | 0 | 693 | – | 0.077 / 0.139 / 0.350 |
+| 2005-01 | 32.3 | 46.63 | 744 | 44 | 0 | 10 600 | 0.037 / 0.045 / 0.053 | 0.131 / 0.435 / 0.598 |
+| 2011-06 | 32.4 | 45.30 | 720 | 5 582 | 169 | 11 291 | 0.202 / 0.219 / 0.288 | 0.141 / 0.206 / 0.279 |
+| 2015-01 | 32.3 | 46.77 | 744 | 4 072 | 199 | 38 766 | 0.011 / 0.062 / 0.177 | 0.181 / 0.377 / 0.620 |
+| 2015-07 | 32.4 | 46.80 | 744 | 14 258 | 652 | 22 967 | 0.189 / 0.232 / 0.311 | 0.097 / 0.155 / 0.348 |
+| 2025-12 | 31.6 | 46.93 | 744 | 15 380 | 92 | 83 356 | 0.001 / 0.039 / 0.129 | 0.122 / 0.356 / 0.644 |
+
+The same checks as in step 14 (hours, status, farm and row sums against the area series, grid
+against the 2025 fleet, capacity against official, capacity factors): no problem except the
+2025-12 wind farm sum (97 MW, the farm across SE2/SE3, as in step 14) and Finland's December PV
+(capacity factor 0.001, above).
+
+- **Regression, 2025-12 against the step 14 trial.** Wind: identical in every file (country
+  series, grid, per-farm series). PV: the country series differ only in the four areas with
+  solar-thermal rows (Spain −61.7 GWh, France −0.5, Italy −0.3, DK1 −0.01); the distributed grid is
+  identical. In the per-row file, 1 671 of 16 647 rows differ: the 55 solar-thermal rows, and 1 616 others in
+  their nominal capacity, multiplier, ID or start but not in capacity × multiplier: grid carrier rows (their nominal capacity is the most they carry in
+  any month, which the earlier months now set) and 84 fallback rows whose ID carries their first
+  month (Netherlands 75, Spain 9). One real row changes its energy: G100000828077 (Spain, 83 MW,
+  undated), whose imputed start (step 11: the first month with room in its community) moves from
+  2019-05 to 2008-06, so the default mounting rule makes it fixed-tilt instead of a tracker; its
+  December 2025 energy is 12.9 instead of 10.1 GWh (+2.7 GWh, 0.1 % of Spain's PV).
+- **2015-01 and 2005-01 against step 14**: wind −3.0 % and −4.4 % (the year's farms no longer from
+  January), PV 2015-01 −4.3 % (CSP −121 GWh; the rest is the start rule). 2015-07: wind +0.1 %, PV
+  −0.1 %. 1995-01: wind +25 % (Germany 355 → 635 MW; AGEE-Stat interpolated to January, 660 MW,
+  0.96); 1999-07 Germany 3 812 MW against 3 786 (1.01).
+- **Capacity outside ±15 % of the official value of the month**: 2005-01 wind Portugal 0.80,
+  Ukraine 0.60, UK 1.21 (step 14: Portugal 1.45, UK 1.21, Spain 1.20, Italy 1.32, Poland 1.30,
+  Austria 1.22, Greece 1.25, Ireland 1.21); 2011-06 wind Cyprus 0 (its first farm, a year-only
+  2011 row, starts in July), Estonia 0.65, Hungary 0.72, Poland 0.76, Romania 0.73, Ukraine 0.33, PV
+  Denmark 19 (231 MW of GEM rows dated before Danish PV grew, as in step 14) and Ukraine 0.11;
+  2015-01 wind Romania 0.80, Ukraine 0.31, PV Netherlands 0.82, Slovenia 1.16, Ukraine 2.27; 2015-07
+  wind Finland 1.18, Ukraine 0.37, PV Denmark 1.18, Netherlands 0.82, Poland 0.72, Ukraine 2.29;
+  2025-12 as in step 14. With the mid-year start, a June value sits below a linearly interpolated
+  official value where most of a year's farms have only a start year, as January sat above it before.
+- Dutch PV: 98 MW in June 2011 (0 in step 14), 0 in January 2005 (before the first target).
+
+### Capacity per country and year 1995–2025
+
+Final code, mean of the fleet on the 15th of each month against the mean of the official values at
+the end of the year before and of the year (the QA's preferred source per year; years with both),
+countries only: wind 793 country-years, 134 outside ±15 % (35 with an official mean of 100 MW or
+more); PV 562 country-years, 54 outside (34 of 100 MW or more). (`/tmp/nab015_step15/s15_task6.py`;
+table `task6_outside15.csv`.) The cases and their reasons:
+
+| Kind | Country | Years | Ratio (year mean) | Reason |
+|---|---|---|---|---|
+| Wind | France | 2002–2008 | 0.68–0.85 | Parks dismantled or repowered before OREOL are missing (France, above) |
+| Wind | Ukraine | 2006–2022 | 0.23–0.53 | GEM's Ukrainian fleet is far below Eurostat (0.30 in 2020); scaling it to Eurostat is still a decision for Emil (Ukraine, above) |
+| Wind | Portugal | 2001, 2005 | 0.83–0.84 | GEM's Portuguese start years later than the official growth (year end 2005 0.81) |
+| Wind | Estonia | 2003–2012, 2016–2020 | 0–0.85 | GEM lacks about 50 MW of small Estonian farms (2016–2020 flat at 259 MW against 310) |
+| Wind | Hungary | 2002–2010 | 0–0.73 | GEM's Hungarian farms start later than Eurostat's capacity |
+| Wind | Moldova | 2014–2024 | 0 | GEM lists no Moldovan farm in operation |
+| Wind | Montenegro, Bosnia and Herzegovina, North Macedonia, Cyprus, Kosovo, Serbia | first years of each series; Montenegro 2025 | 0–2.65 | The first one or two farms: their year (and, with the 1 July rule, half of it) decides the ratio; Montenegro 2025: GEM's 2026 edition lacks the newest farm |
+| Wind | Norway 2001–2002, Poland 2003–2004, Romania 2009 | | 0.64–1.35 | Under 60 MW official: the timing of one or two farms |
+| Wind | Slovakia, Slovenia | 2004–2025 | 0 | 3–5 MW of old turbines not in GEM |
+| PV | Netherlands | 2009, 2011–2012, 2014–2021, 2023 | 0.60–3.02 | The preferred source changes: ENTSO-E NGC 2011–2012 (far below Eurostat) and Energy-Charts from 2014 (up to 1.6 × Eurostat and CBS); against Eurostat 0.83–1.09 in every year 2009–2024 |
+| PV | Spain | 2015–2021 | 1.18–1.49 | The fleet includes the 2.3 GW of CSP rows, which REE's PV totals do not; without them Spain is on REE's values (the PV rows are scaled to them) |
+| PV | Romania | 2012, 2014, 2023–2025 | 0–1.55 | No distributed PV modelled; GEM's utility PV above Energy-Charts in 2023–2025 (step 14); 2012 the first farm |
+| PV | Ukraine | 2012–2018 | 1.55–2.86 | GEM's Ukrainian PV (like-for-like TZ scaling, m = 2.10) is above Eurostat; open since step 8 (Ukraine's 2015, not changed) |
+| PV | Slovakia | 2025 | 0.56 | Only ENTSO-E A68 (1 336 MW on 1 January 2026); the model holds Eurostat's 2024 distributed PV |
+| PV | Croatia 2025, Serbia 2025, Luxembourg 2019 | | 1.15–1.20 | Against Energy-Charts: Croatia is 1.00 of Eurostat's 2024 value, Serbia's Energy-Charts value is likely utility only (step 8); Luxembourg 2019 not investigated |
+| PV | Denmark | 2009–2012, 2015–2016 | 1.17–57.9 | 231 MW of GEM rows dated before Danish PV grew (Eurostat 4–17 MW); 2015–2016 against Energy-Charts' flat 600 MW |
+| PV | Italy 2008, Belgium 2009 and the other first years | | | Not in the table (no official value for the year before); 0 PV before the first official value where no row is in operation (fix 3, above) |
+| PV | Albania, Estonia, Norway, UK, Lithuania, North Macedonia, Poland, Croatia 2012, Serbia 2014 | single years | 0.09–9.4 | Official below 40 MW: the first farms' timing |
+
 ## Still open
+
+- Solar: the longitude wrap and the per-forecast de-accumulation are fixed in the code (step 13)
+  and reach the data with the full 1.3.0 run, which recomputes solar; a rerun with `--pv-from`
+  would keep the old solar. The PV items not fixed are in the step 13 addendum table above.
+- Wind: German offshore grid-link dates of 2014–2015 (step 12) and the remaining overestimate in
+  northern and central Europe (availability, curtailment and electrical losses are not modelled;
+  step 13 adds wakes only). Modelled wake losses stay below published offshore losses (wake
+  spacing and wind rose not tuned). Turbine counts of rows without a count now use the typical
+  rating of the build-year class (step 13 addendum); farms whose imputed start puts them in a
+  class with smaller turbines (Zeewolde) still get too many.
 
 - Step 7b: the blocked register farms and GEM rows listed above (Spain); Montes de Cierzo RP1
   (reviewed in step 8, left: Navarra is on REE's total);
@@ -2488,9 +3728,30 @@ DAT_MELD 2025, 10 km from a GEM row) and Gnadendorf (21 MW, 2026).
 - Sweden: SE1/SE3/SE4 zone differences of 8–14 % in 2025 along the simplified zone polygons.
 - (Done in step 8: Denmark's DK1/DK2 come from the zone polygons; Anholt is in DK1. The register
   additions file is no longer git-ignored, `!data/wind_fleet_additions.csv`; no other data file the
-  pipeline reads is ignored.) Denmark: ENS row
-  "265 - Roskilde" lies at 55.70 N 6.74 E, 87 km off Jutland's west coast (Roskilde is at about
-  12.1 E): a coordinate error in the register, placed in DK1 as before.
+  pipeline reads is ignored.) (Done in step 14: the ENS turbines of "265 - Roskilde" placed in the
+  North Sea, and three other isolated turbines far from their municipality, are moved to their
+  municipality's median by `fleet_ens.fix_coordinates`; Roskilde's are now in DK2.) Bornholm lies
+  outside the simplified DK2 polygon: its rows get a warning and the nearest zone, DK2 (correct).
+- Step 14: GEM rows left on placeholder points (Poland, Gniew, Wielowieś and Dolice, 136 MW; Czech
+  Republic, three farms, 42 MW; Ukraine, four farms, 156 MW; Italy, Lucus Power and Parco La Rocca,
+  30 MW; Romania, Ventus Nord-2, 69 MW, and Gebelesis Erg, 70 MW): their sites are not known. The
+  rows moved in step 14 sit at their admin unit's median, not at their own site.
+- Step 14: the CSP model has no thermal storage and no collector losses (too high in winter, too
+  low after sunset in summer); per-plant storage hours (most Spanish plants have them) would let it
+  shift output into the evening. The tracker latitude (47 N) and the rooftop tilt (35°) are
+  assumptions; a register of mounting types (Hungary, Ukraine, France) would settle the first.
+- Step 14 trials: northern December PV is too low (Finland 0.24 of ENTSO-E in December 2025,
+  Estonia 0.46; the 85° cut-off is a minor part, step 15); Moldova has no wind (GEM lists no
+  Moldovan farm in operation); GEM's February 2026 edition lacks the newest farms of Bosnia and
+  Herzegovina and Montenegro (0.76 and 0.69 of Energy-Charts in December 2025); in the internal
+  farm series a farm across SE2/SE3 carries the zone of its largest row. (Dutch PV before 2012 and
+  German wind in the 1990s: fixed in step 15.)
+- Step 15: PV is 0 before the first official value where no utility row is in operation (Italy
+  January–November 2008, Belgium January–November 2009, Dutch PV before December 2008 and smaller
+  cases; Eurostat's years before 2008 would close most of them); the CSP model still has no storage
+  and is too high in winter (Spain January 2015 1.23 of ENTSO-E); the CSP rows count in the Spanish
+  PV fleet that the totals QA compares with REE's PV-only values (1.18–1.49 in 2015–2021); the
+  capacity cases outside ±15 % in "Capacity per country and year 1995–2025".
 - UK: the onshore schemes below REPD's threshold (about 1 GW against ET 6.1).
 - Romania: GEM coordinates that a correction cannot fix, and the undated rows (Cudalbi and Nicolae
   Bălcescu are in ANRE's 2013 list). (ANRE's lists are now used with citation: step 5c.) (The TransitionZero PV rows are now dropped and

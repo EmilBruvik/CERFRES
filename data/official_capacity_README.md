@@ -142,7 +142,8 @@ says "includes rooftop PV: yes", "assumed" or "not stated".
    Eurostat, then Energy-Charts; see below). Elsewhere it is not scaled. Where GEM's TransitionZero PV rows are dropped for licensing, the remaining rows are
    scaled (`pv_regional_scaling`); in several countries the timing of that scaling follows the
    official PV total (docs/fleet_sources.md, "PV: TransitionZero rows removed"). The synthetic German
-   wind history before 2019 is fitted to Energy-Charts (2002–2018) and AGEE-Stat (2000–2001).
+   wind history before 2019 is fitted to Energy-Charts (2002–2018) and AGEE-Stat (1990–2001; the
+   years before 2000 from CERFRES 1.3.0's step 15).
    Italy's wind is scaled per region to Terna's regional totals (`wind_regional_scaling`, Terna
    and, for 2000–2008, Eurostat): the missing onshore capacity is added as rows marked
    "CERFRES estimate" at existing farm locations. Italy's utility PV is scaled to Energy-Charts'

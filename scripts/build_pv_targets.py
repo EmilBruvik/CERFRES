@@ -44,6 +44,12 @@ Netherlands (provinces), MWp
   2025 fleet, weighted by the 2025 province shares. The model adds D per raw utility MW
   (select_pv_fleet), so utility + distributed equals CBS's total in MWp-equivalent at every year
   end 2012-2025. target(p, y) = U(y) x large(p, y) / sum of large(q, y).
+- Step 15: 2008-2011, before CBS's provincial tables, the national total is Eurostat's
+  (nrg_inf_epcrw, the official PV table: 59, 69, 90 and 149 MW; Eurostat's 2012 value, 287 MW,
+  equals CBS's 287.5 MWp), with the same sigma and the province shares of 2012
+  (early_national_totals). To step 14 the targets began on 31 December 2012, and Dutch PV was
+  zero until November 2012 (no remaining row in operation and no target). Before 31 December
+  2008 (the first official value in the table) there is still no target: Dutch PV is zero there.
 
 Italy (national), MWac (step 6)
 -------------------------------
@@ -282,16 +288,38 @@ def nl_fleet_ratios(pv: pd.DataFrame, statuses: tuple | None = None) -> pd.Serie
     return g["raw"] / g["mwp"]
 
 
+EARLY_SOURCE = wind_fleet.SOURCE_EUROSTAT   # step 15: the Dutch national totals before CBS's tables
+
+
+def early_national_totals(official: pd.DataFrame, before_year: int, area: str = "NL",
+                          source: str = EARLY_SOURCE) -> pd.Series:
+    """MW at the end of each year before before_year: the official PV table's values of one source
+    for one area (step 15: Eurostat's Dutch PV 2008-2011), year-end values only."""
+    o = official[(official["Area"] == area) & (official["Source"] == source)].copy()
+    o["As of"] = pd.to_datetime(o["As of"])
+    o = o[(o["As of"].dt.month == 12) & (o["As of"].dt.day == 31) & (o["Year"].astype(int) < before_year)]
+    s = pd.to_numeric(o["Total (MW)"], errors="coerce")
+    s.index = o["Year"].astype(int)
+    return s.dropna().sort_index()
+
+
 def netherlands_targets(cbs: pd.DataFrame, distributed_mw: float, ratios: pd.Series | None = None,
-                        source_note: str = "") -> tuple[pd.DataFrame, dict]:
+                        source_note: str = "", early: pd.Series | None = None,
+                        early_label: str = EARLY_SOURCE) -> tuple[pd.DataFrame, dict]:
     """Province targets (MWp) at the year ends 2012-2025 (module docstring): the CBS total less
     the model's distributed PV, shared by province over CBS large-scale PV (> 15 kWp, field + roof).
     ratios: nl_fleet_ratios (raw / MWp-eq per province; a province without rows counts 1, as its
-    carrier row is rated MWp)."""
+    carrier row is rated MWp). early (step 15): national totals (MW, by year) before CBS's first
+    year (early_national_totals), with the same sigma and CBS's first-year province shares;
+    early_label names their source."""
     ratios = pd.Series(dtype=float) if ratios is None else ratios
     large = cbs_series(cbs, "85005NED", CBS_LARGE)
     total = pd.concat([cbs_series(cbs, "84783NED", CBS_TOTAL)[NL].loc[lambda s: s.index < 2019],
                        cbs_series(cbs, "85005NED", CBS_TOTAL)[NL]]).sort_index()
+    first_total = int(total.index.min())
+    early = pd.Series(dtype=float) if early is None else early[early.index < first_total].astype(float)
+    if len(early) and (np.diff(np.r_[early.to_numpy(), total[first_total]]) < 0).any():
+        raise ValueError(f"Netherlands: the early totals fall before CBS's first year: {early.to_dict()}")
     bus = cbs_series(cbs, "84783NED", CBS_BUSINESS)
     provinces = sorted(c for c in large.columns if c != NL)
     first = int(large.index.min())
@@ -306,6 +334,10 @@ def netherlands_targets(cbs: pd.DataFrame, distributed_mw: float, ratios: pd.Ser
             weights[y] = w
     shares = pd.DataFrame(weights).T
     shares = shares.div(shares.sum(axis=1), axis=0)
+    for y in early.index:   # step 15: CBS's first-year shares
+        shares.loc[int(y)] = shares.loc[first_total]
+    shares = shares.sort_index()
+    total = pd.concat([early, total]).sort_index()
     s25 = shares.loc[NL_LAST_YEAR]
     r_eff = float(sum(s25[p] * float(ratios.get(p, 1.0)) for p in provinces))
     d_eq = distributed_mw / r_eff if r_eff > 0 else distributed_mw
@@ -318,12 +350,15 @@ def netherlands_targets(cbs: pd.DataFrame, distributed_mw: float, ratios: pd.Ser
                f"province over large-scale PV > 15 kWp (field + roof)")
     src_old = (f"CBS 84783NED total PV x sigma {sigma:.4f} (total less the model's distributed PV), shared by "
                f"province over 85005NED {first} large-scale PV x 84783NED business PV timing")
+    src_early = (f"{early_label} total PV x sigma {sigma:.4f} (total less the model's distributed PV), shared by "
+                 f"province as CBS {first_total}")
     rows = []
     for y in utility.index:
+        src = src_new if y >= first else (src_old if y >= first_total else src_early)
         for p in provinces:
             rows.append({"Country": "Netherlands", "Region": p, "Date": f"{y}-12-31",
                          "MW": round(float(utility[y] * shares.loc[y, p]), 3), "Rating": prs.MWP,
-                         "Source": (src_new if y >= first else src_old) + source_note})
+                         "Source": src + source_note})
     def national(cls: str, column: str = "kwp") -> pd.Series:
         t = cbs_series(cbs, "85005NED", cls, column)
         return t[NL] if NL in t.columns else pd.Series(dtype=float)
@@ -467,9 +502,13 @@ def main(argv: list[str] | None = None) -> None:
     distributed = wem.distributed_2025_mw(wem.load_distributed_pv_tracker(sources=nl_sources, verbose=False),
                                           "Netherlands")
     ratios = nl_fleet_ratios(wem.load_pv_tracker(sources=nl_sources, verbose=False, drop_tz=False))
-    nl, nl_info = netherlands_targets(pd.read_csv(c_dir / "derived" / "cbs_pv_province.csv"), distributed, ratios,
-                                      source_note=f" (CBS {c_dir.name}; distributed PV {distributed:.0f} MW, GEM)")
-    it = italy_targets(official_tables.read_pv())
+    official_pv = official_tables.read_pv()
+    cbs = pd.read_csv(c_dir / "derived" / "cbs_pv_province.csv")
+    early = early_national_totals(official_pv, int(cbs["year"].min()))
+    nl, nl_info = netherlands_targets(cbs, distributed, ratios,
+                                      source_note=f" (CBS {c_dir.name}; distributed PV {distributed:.0f} MW, GEM)",
+                                      early=early)
+    it = italy_targets(official_pv)
     out = pd.concat([es, nl, it], ignore_index=True)[prs.TARGET_COLUMNS]
     args.out.parent.mkdir(parents=True, exist_ok=True)
     out.to_csv(args.out, index=False, lineterminator="\n")

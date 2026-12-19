@@ -93,6 +93,36 @@ def test_peak_is_chosen_by_fit_not_by_the_largest_gap():
     assert late.synthetic[2002] < 0.9 * gap[2002]               # the late peak misses the early years
 
 
+def test_isotonic_nondecreasing_mirrors_the_non_increasing_fit():
+    np.testing.assert_allclose(sh.isotonic_nondecreasing([1.0, 3.0, 2.0]), [1.0, 2.5, 2.5])
+    y = [1.0, 2.0, 2.0, 5.0]
+    np.testing.assert_allclose(sh.isotonic_nondecreasing(y), y)
+
+
+def test_gap_mode_follows_the_official_values_before_the_peak():
+    """Step 15 (Germany): with official values before the peak, the build follows the gap there
+    instead of the commissioning shape; the peak and the removals are as in weights mode."""
+    gap = pd.Series([10.0, 25.0, 22.0, 60.0, 100.0, 95.0, 100.0, 70.0, 40.0, 10.0, 12.0],
+                    index=range(2000, 2011))
+    weights = pd.Series(10.0, index=range(1995, 2010))
+    s = sh.schedule(gap, weights, last_year=2010, peak_year=2004, pre_peak="gap")
+    w = sh.schedule(gap, weights, last_year=2010, peak_year=2004)
+    peak = float(s.fit.iloc[0])
+    assert s.build.sum() == pytest.approx(peak) and s.removal.sum() == pytest.approx(peak)
+    end = sh.in_operation_year_end(s.pairs, range(1995, 2011))
+    assert end[2000] == pytest.approx(10.0)
+    assert end[2001] == pytest.approx(23.5) and end[2002] == pytest.approx(23.5)   # pooled, never falls
+    assert end[2003] == pytest.approx(60.0) and end[2004] == pytest.approx(peak)
+    assert np.all(np.diff(end.loc[2000:2004].to_numpy()) >= -1e-9)
+    assert end[1997] < end[2000] and end[1995] >= 0
+    pd.testing.assert_series_equal(s.fit, w.fit)
+    pd.testing.assert_series_equal(s.removal, w.removal)
+    assert ((end.loc[2000:2003] - gap.loc[2000:2003]) ** 2).sum() < \
+        ((sh.in_operation_year_end(w.pairs, range(2000, 2004)) - gap.loc[2000:2003]) ** 2).sum()
+    with pytest.raises(ValueError):
+        sh.schedule(gap, weights, last_year=2010, pre_peak="other")
+
+
 def test_merge_small_pairs_keeps_removal_totals():
     pairs = pd.DataFrame({"build": [1990, 1991, 1995, 1996, 1997], "removal": [2010, 2010, 2010, 2011, 2011],
                           "MW": [0.5, 1.0, 30.0, 2.0, 40.0]})

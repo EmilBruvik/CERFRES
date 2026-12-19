@@ -66,6 +66,29 @@ def apply_nl(**kw) -> pd.DataFrame:
     return prs.apply(nl_fleet(), nl_targets(), lambda c: OPERATING, verbose=False, **kw)
 
 
+def test_held_rows_stay_out_of_the_scaling():
+    """Step 14: a held row (solar thermal under the CSP model) keeps multiplier 1 and the other
+    rows scale as if it were not there."""
+    base = nl_fleet()
+    ex = gem_rows([{"Country/Area": "Netherlands", "State/Province": "Groningen", "Capacity (MW)": 50.0,
+                    "Start year": 2015, "Latitude": 53.21, "Longitude": 6.61, "Technology Type": "Solar Thermal"}])
+    ex["GEM phase ID"] = "G900"
+    with_row = pd.concat([base, ex], ignore_index=True)
+    hold = lambda rows: rows["Technology Type"].eq("Solar Thermal").to_numpy()  # noqa: E731
+    a = prs.apply(base, nl_targets(), lambda c: OPERATING, verbose=False)
+    b = prs.apply(with_row, nl_targets(), lambda c: OPERATING, verbose=False, hold=hold)
+    c = prs.apply(with_row, nl_targets(), lambda c: OPERATING, verbose=False)
+    for y, m in ((2016, 6), (2020, 12), (2025, 12)):
+        ma = pd.Series(prs.multiplier(a, y, m), index=a["GEM phase ID"])
+        mb = pd.Series(prs.multiplier(b, y, m), index=b["GEM phase ID"])
+        assert mb["G900"] == 1.0
+        common = ma.index.intersection(mb.index)
+        assert len(common) == len(ma) and np.allclose(ma[common].to_numpy(), mb[common].to_numpy())
+    assert pd.Series(prs.multiplier_2025(b), index=b["GEM phase ID"])["G900"] == 1.0
+    # without hold the row is scaled with the others
+    assert pd.Series(prs.multiplier(c, 2020, 12), index=c["GEM phase ID"])["G900"] != 1.0
+
+
 def effective(df: pd.DataFrame, country: str, region: str, year: int, month: int, rating: str) -> float:
     """Capacity x multiplier, in the target's rating, of the region's rows in operation in the month."""
     sub = df[(df["Country/Area"] == country) & (df[prs.REGION_COL] == region)]
@@ -178,18 +201,22 @@ def test_fallback_with_no_remaining_row_uses_region_point():
 
 
 def test_fallback_before_first_row_copies_the_next_rows():
-    """Groningen has a target in December 2014 but its first remaining row starts in 2015."""
+    """Groningen has a target in December 2014 but its first remaining row starts in 2015 (a start
+    year only: 1 July 2015 since step 15)."""
     out = apply_nl()
     s = prs.get_scaling(out)
     r = s.regions[(s.regions["Region"] == "Groningen") & (s.regions["Month"] == "2014-12")].iloc[0]
-    assert r["Fallback"] == "rows of 2015-01" and r["Fallback (MW)"] == pytest.approx(10.0)
+    assert r["Fallback"] == "rows of 2015-07" and r["Fallback (MW)"] == pytest.approx(10.0)
     assert effective(out, "Netherlands", "Groningen", 2014, 12, prs.MWP) == pytest.approx(10.0)
     copies = out[out["GEM phase ID"].astype(str).str.startswith(prs.CARRIER_PREFIX) & out[prs.REGION_COL].eq("Groningen")]
     assert len(copies) == 1 and copies["Status"].iloc[0] == "retired"
-    assert pd.Timestamp(copies["End date"].iloc[0]) == pd.Timestamp("2014-12-31")
-    # The copy is not in operation in January 2015, when the real row takes over.
-    assert effective(out, "Netherlands", "Groningen", 2015, 1, prs.MWP) == pytest.approx(
-        prs.monthly_target(nl_targets().query("Region == 'Groningen'"))[prs.month_index(pd.Period("2015-01", "M"))])
+    assert pd.Timestamp(copies["End date"].iloc[0]) == pd.Timestamp("2015-06-30")
+    # The copy is not in operation in July 2015, when the real row takes over.
+    target = prs.monthly_target(nl_targets().query("Region == 'Groningen'"))
+    assert effective(out, "Netherlands", "Groningen", 2015, 7, prs.MWP) == pytest.approx(
+        target[prs.month_index(pd.Period("2015-07", "M"))])
+    assert effective(out, "Netherlands", "Groningen", 2015, 3, prs.MWP) == pytest.approx(
+        target[prs.month_index(pd.Period("2015-03", "M"))])
 
 
 # ------------------------------------------------------------------------------------ national
@@ -240,7 +267,8 @@ def test_like_for_like_keeps_the_2025_utility_capacity():
 @pytest.mark.parametrize("year,month,rows_mwac", [
     (2013, 6, 10.0),                      # only the 2012 row; the TZ row (2014) is gone
     (2015, 6, 10.0),                      # the TZ row would be in operation, but adds nothing
-    (2018, 6, 10.0 + 30.0 / 1.25),        # the 2018 MWp row joins
+    (2018, 6, 10.0),                      # the 2018 MWp row (start year only) joins on 1 July (step 15)
+    (2018, 7, 10.0 + 30.0 / 1.25),
     (2025, 12, 10.0 + 30.0 / 1.25),       # the undated row is in the 2025 fleet only
 ])
 def test_like_for_like_timing_follows_the_remaining_rows(year, month, rows_mwac):
@@ -340,6 +368,52 @@ def test_dutch_target_shares_large_scale_pv_and_leaves_room_for_distributed():
     assert set(t["Rating"]) == {prs.MWP}
 
 
+def test_dutch_targets_extend_back_with_early_national_totals():
+    """Step 15: national totals before CBS's first year (Eurostat 2008-2011 in the data), with the
+    same sigma and CBS's first-year province shares."""
+    import build_pv_targets as bpt
+    early = pd.Series({2014: 300.0, 2015: 500.0, 2016: 800.0, 2017: 999.0})   # 2017 is CBS's: ignored
+    t, info = bpt.netherlands_targets(cbs_table(), 2000.0, pd.Series({"Groningen": 1.0, "Drenthe": 1.0}),
+                                      early=early, early_label="Eurostat x")
+    base, _ = bpt.netherlands_targets(cbs_table(), 2000.0, pd.Series({"Groningen": 1.0, "Drenthe": 1.0}))
+    t["Year"] = pd.to_datetime(t["Date"]).dt.year
+    by = t.pivot_table(index="Year", columns="Region", values="MW")
+    assert info["sigma"] == pytest.approx(0.6)
+    for y, v in {2014: 300.0, 2015: 500.0, 2016: 800.0, 2017: 1000.0}.items():
+        assert by.loc[y].sum() == pytest.approx(0.6 * v)
+    for y in (2014, 2015, 2016):
+        pd.testing.assert_series_equal(by.loc[y] / by.loc[y].sum(), by.loc[2017] / by.loc[2017].sum(), check_names=False)
+    assert t[t["Year"] < 2017]["Source"].str.startswith("Eurostat x total PV x sigma 0.6000").all()
+    assert t[t["Year"] >= 2017]["Source"].str.startswith("CBS").all()
+    # From CBS's first year on, nothing changes.
+    pd.testing.assert_frame_equal(t[t["Year"] >= 2017].drop(columns="Year").reset_index(drop=True), base)
+    with pytest.raises(ValueError, match="fall"):
+        bpt.netherlands_targets(cbs_table(), 2000.0, early=pd.Series({2015: 1200.0, 2016: 900.0}))
+
+
+def test_early_national_totals_take_one_source_at_year_ends():
+    import build_pv_targets as bpt
+    off = pd.DataFrame({"Area": ["NL", "NL", "NL", "NL", "BE"], "Year": [2010, 2011, 2012, 2011, 2010],
+                        "As of": ["2010-12-31", "2011-12-31", "2012-12-31", "2011-12-31", "2010-12-31"],
+                        "Source": [bpt.EARLY_SOURCE, bpt.EARLY_SOURCE, bpt.EARLY_SOURCE, "ENTSO-E NGC", bpt.EARLY_SOURCE],
+                        "Total (MW)": [90.0, 149.0, 287.0, 51.0, 5.0]})
+    s = bpt.early_national_totals(off, 2012)
+    assert s.to_dict() == {2010: 90.0, 2011: 149.0}
+
+
+def test_dutch_targets_in_the_data_start_in_2008_and_rise():
+    t = pd.read_csv(ROOT / "data" / "pv_regional_targets.csv")
+    nl = t[t["Country"] == "Netherlands"].copy()
+    nl["Year"] = pd.to_datetime(nl["Date"]).dt.year
+    tot = nl.groupby("Year")["MW"].sum()
+    assert int(tot.index.min()) == 2008 and (pd.to_datetime(nl["Date"]).dt.strftime("%m-%d") == "12-31").all()
+    assert (np.diff(tot.to_numpy()) > 0).all()
+    sigma = tot[2008] / 59.0
+    np.testing.assert_allclose((tot.loc[2008:2011] / sigma).to_numpy(), [59.0, 69.0, 90.0, 149.0], rtol=1e-3)
+    assert tot[2012] / sigma == pytest.approx(287.476, rel=1e-3)
+    assert nl[nl["Year"] < 2012]["Source"].str.startswith("Eurostat nrg_inf_epcrw total PV x sigma").all()
+
+
 def test_dutch_distributed_counts_in_the_model_s_units():
     """The model adds D per raw utility MW: with MWac rows (raw / MWp = 0.8) D counts 1.25 x in MWp."""
     import build_pv_targets as bpt
@@ -399,7 +473,9 @@ def test_target_file_labels_ree_estimates():
     assert es.loc[~own, "Source"].str.contains("last update 20").all()
     assert es.loc[own, "Source"].str.contains("unchanged").all()
     nl = t[t["Country"] == "Netherlands"]
-    assert len(nl) and nl["Source"].str.startswith("CBS ").all() and not nl["Source"].str.contains("REE").any()
+    cbs = nl["Date"] >= "2012-12-31"   # step 15: Eurostat's national totals before CBS's tables
+    assert len(nl) and nl.loc[cbs, "Source"].str.startswith("CBS ").all() and not nl["Source"].str.contains("REE").any()
+    assert nl.loc[~cbs, "Source"].str.startswith("Eurostat nrg_inf_epcrw ").all()
 
 
 # ------------------------------------------------------------------------------------ step 11: placement
@@ -556,7 +632,7 @@ def test_grid_rows_without_2025_capacity_end_after_their_last_month():
     assert prs.farm_check(after, "Croatia", OPERATING, 3.0)["Within cap"].all()
     g = grid_rows(after, "Croatia")
     assert len(g) == 3 and g["Status"].eq("retired").all()
-    assert pd.Timestamp(g["End date"].iloc[0]) == pd.Timestamp("2019-12-31")
+    assert pd.Timestamp(g["End date"].iloc[0]) == pd.Timestamp("2020-06-30")   # the 2020 farm joins on 1 July
     assert not wind_fleet.in_pv_fleet_2025(g, OPERATING).any()
 
 

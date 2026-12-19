@@ -16,14 +16,28 @@ is done when its gridded file exists (written last, atomically), and done months
   its start time; another host: no heartbeat for --stale-lock-minutes) is taken over.
 - Graceful stop: touch {root}/logs/pipeline/STOP (every driver) or STOP.<host> (one node); the
   driver finishes its current month and exits. SIGTERM stops the current month at once.
+- Wind only (step 12): --pv-from ROOT passes --pv-from to every month, which takes the solar output
+  of the months ROOT has finished unchanged and computes only wind (a month ROOT has not finished is
+  computed in full). ROOT is only read; it may neither contain nor lie inside --output-root, and
+  its locks, status.tsv and STOP files play no part. --wind-turbines chooses the wind model's
+  turbine data (register, the default from config.WIND_TURBINES, or start-year).
+- Provenance (step 14): every month file records the commit, the register snapshots and the main
+  settings it was written with (provenance.py). At start-up the driver compares those of every
+  finished month in the root with its own and refuses to resume a root written with another commit,
+  other snapshots or other settings (exit 3), unless --allow-mixed is given; a finished month
+  without the attributes (written before step 14) counts as different. Run from a frozen copy of
+  the repository (a clone) so the working tree can change during the run: every path the run needs
+  is inside the copy (code, data/) or absolute in config.py (DATA_ROOT).
 
 Layout under --output-root (never the published uncalibrated-v1.2, which is refused):
     country-aggregated-production/{year}/   country series
     per-farm-production/{year}/             gridded files (the "done" marker)
     correction_factors_run/{year}/          factors written by the run; the published set is
                                             made afterwards by scripts/regenerate_factors.py
+    per-farm-series/{year}/                 per-farm wind series (step 13; internal, never released:
+                                            register-derived per-farm values, ENS among them)
     figures/                                comparison plots
-    logs/pipeline/                          {year}_{mm}.log per month, status.tsv, locks/
+    logs/pipeline/                        {year}_{mm}.log per month, status.tsv, locks/
 
 Exit codes: 0 every requested month done; 1 months failed or still held by another node;
 2 stopped after consecutive non-OOM failures; 3 refused arguments; 4 stopped (STOP file, SIGTERM).
@@ -67,7 +81,7 @@ STATUS_COLUMNS = ["year", "month", "attempt", "exit_code", "cause", "runtime_s",
                   "n_jobs_pv", "start", "free_gib_at_start", "detail", "log"]
 #month command template for tests (--month-cmd); the placeholders are filled per attempt
 PLACEHOLDERS = ("year", "month", "n_jobs_pv", "out_dir", "out_dir_farm", "out_dir_factors", "factor_set",
-                "figures_dir", "root", "python")
+                "figures_dir", "root", "python", "pv_from", "wind_turbines", "wind_wakes", "out_dir_farm_series")
 
 
 def now() -> str:
@@ -130,6 +144,33 @@ def refuse_reason(root: Path) -> str | None:
     return None
 
 
+def provenance_conflicts(layout: "Layout", current: dict) -> list[str]:
+    """Finished months of the root (gridded files) whose provenance attributes differ from current
+    (provenance.mismatches), one line each."""
+    import provenance
+    out = []
+    if not layout.farm.is_dir():
+        return out
+    for f in sorted(layout.farm.glob("[0-9][0-9][0-9][0-9]/[0-1][0-9]_[0-9][0-9][0-9][0-9]_pv_wind_grid.nc")):
+        diff = provenance.mismatches(provenance.read_attrs(f), current)
+        if diff:
+            out.append(f"{f.parent.name}/{f.name}: " + "; ".join(diff))
+    return out
+
+
+def pv_from_reason(root: Path, pv_from: Path | None) -> str | None:
+    """Why --pv-from is refused with this output root, or None: it must be an existing folder, and
+    neither may be inside the other (the root read from is never written to)."""
+    if pv_from is None:
+        return None
+    if not Path(pv_from).is_dir():
+        return f"--pv-from {pv_from} is not a folder"
+    a, b = Path(os.path.realpath(root)), Path(os.path.realpath(pv_from))
+    if a == b or b in a.parents or a in b.parents:
+        return f"--output-root {root} and --pv-from {pv_from} overlap; give a new output root"
+    return None
+
+
 # ---------------------------------------------------------------- layout
 
 
@@ -148,6 +189,11 @@ class Layout:
     @property
     def factors(self) -> Path:
         return self.root / "correction_factors_run"
+
+    @property
+    def farm_series(self) -> Path:
+        """Per-farm wind series (step 13): internal, never released (build_release_archives)."""
+        return self.root / "per-farm-series"
 
     @property
     def figures(self) -> Path:
@@ -174,7 +220,8 @@ class Layout:
     def tmp_files(self, year: int, month: int) -> list[Path]:
         """The month's temporaries (weather_energy_monthly._write_atomic: .tmp_{mm}_{year}_*.nc)."""
         pattern = f".tmp_{month:02d}_{year}_*.nc"
-        return sorted(p for d in (self.agg / str(year), self.farm / str(year)) if d.is_dir() for p in d.glob(pattern))
+        return sorted(p for d in (self.agg / str(year), self.farm / str(year), self.farm_series / str(year))
+                      if d.is_dir() for p in d.glob(pattern))
 
     def done(self, year: int, month: int) -> bool:
         return self.grid_file(year, month).is_file()
@@ -582,13 +629,28 @@ class Driver:
             "out_dir": str(self.layout.agg), "out_dir_farm": str(self.layout.farm),
             "out_dir_factors": str(self.layout.factors), "factor_set": str(self.args.factor_set),
             "figures_dir": str(self.layout.figures), "root": str(self.layout.root), "python": self.args.python,
+            "pv_from": "" if self.args.pv_from is None else str(self.args.pv_from),
+            "wind_turbines": self.args.wind_turbines or "",
+            "wind_wakes": getattr(self.args, "wind_wakes", None) or "",
+            "out_dir_farm_series": str(self.layout.farm_series),
         }
         if self.args.month_cmd:
             return [part.format(**values) for part in shlex.split(self.args.month_cmd)]
-        return [self.args.python, "-u", str(MONTH_SCRIPT), "--year", values["year"], "--month", values["month"],
-                "--n-jobs-pv", values["n_jobs_pv"], "--out-dir", values["out_dir"],
-                "--out-dir-farm", values["out_dir_farm"], "--out-dir-factors", values["out_dir_factors"],
-                "--factor-set", values["factor_set"], "--figures-dir", values["figures_dir"]]
+        cmd = [self.args.python, "-u", str(MONTH_SCRIPT), "--year", values["year"], "--month", values["month"],
+               "--n-jobs-pv", values["n_jobs_pv"], "--out-dir", values["out_dir"],
+               "--out-dir-farm", values["out_dir_farm"], "--out-dir-factors", values["out_dir_factors"],
+               "--factor-set", values["factor_set"], "--figures-dir", values["figures_dir"]]
+        if self.args.wind_turbines:
+            cmd += ["--wind-turbines", self.args.wind_turbines]
+        if getattr(self.args, "wind_wakes", None):
+            cmd += ["--wind-wakes", self.args.wind_wakes]
+        if getattr(self.args, "no_farm_series", False):
+            cmd += ["--no-farm-series"]
+        else:
+            cmd += ["--out-dir-farm-series", values["out_dir_farm_series"]]
+        if self.args.pv_from is not None:
+            cmd += ["--pv-from", values["pv_from"]]
+        return cmd
 
     def environment(self) -> dict:
         env = dict(os.environ)
@@ -820,6 +882,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--factor-set", type=Path, default=Path(config.FACTOR_SET_DIR),
                    help="Complete factor set read (only read) for fallback months (default: the v1.2 set, "
                         "config.FACTOR_SET_DIR)")
+    p.add_argument("--pv-from", type=Path, default=None,
+                   help="Run root to take the solar output from, unchanged (weather_energy_monthly.py --pv-from): "
+                        "only wind is calculated; months it has not finished are calculated in full. It is only "
+                        "read: its locks, status.tsv and STOP files do not count here")
+    p.add_argument("--wind-turbines", choices=("register", "start-year"), default=None,
+                   help="Wind turbine model of the month runs (weather_energy_monthly.py --wind-turbines; default "
+                        "config.WIND_TURBINES)")
+    p.add_argument("--wind-wakes", choices=("jensen", "none"), default=None,
+                   help="Wake losses of the month runs (weather_energy_monthly.py --wind-wakes; default "
+                        "config.WIND_WAKES)")
+    p.add_argument("--no-farm-series", action="store_true",
+                   help="Do not write the internal per-farm wind series ({root}/per-farm-series/)")
     p.add_argument("--n-jobs-pv", type=int, default=2, help="PV jobs on the first attempt (default 2; 1 on retries)")
     p.add_argument("--max-retries", type=int, default=3, help="Retries of a month after running out of memory (default 3)")
     p.add_argument("--max-consecutive-errors", type=int, default=2,
@@ -842,6 +916,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--poll-seconds", type=float, default=60.0, help=argparse.SUPPRESS)
     p.add_argument("--no-time", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--dry-run", action="store_true", help="List the months to run and their commands, run nothing")
+    p.add_argument("--allow-mixed", action="store_true",
+                   help="Resume a root whose finished months were written with another commit, other register "
+                        "snapshots or other settings (provenance.py); without it such a root is refused")
     return p
 
 
@@ -853,7 +930,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as e:
         print(f"refused: {e}", file=sys.stderr)
         return 3
-    reason = refuse_reason(args.output_root)
+    reason = refuse_reason(args.output_root) or pv_from_reason(args.output_root, args.pv_from)
     if reason:
         print(f"refused: {reason}", file=sys.stderr)
         return 3
@@ -871,6 +948,23 @@ def main(argv: list[str] | None = None) -> int:
     layout = Layout(Path(os.path.abspath(args.output_root)))
     months = [(y, m) for y in years for m in month_list]
     driver = Driver(args, layout, cap)
+    # step 14: never mix months of another commit, other snapshots or other settings in one root
+    import provenance
+    current = provenance.fingerprint(args.wind_turbines, getattr(args, "wind_wakes", None), args.pv_from)
+    say(f"code {current['cerfres_git_commit']} (CERFRES {current['cerfres_version']}); snapshots "
+        f"{current['cerfres_snapshots']}; settings {current['cerfres_settings']}")
+    conflicts = provenance_conflicts(layout, current)
+    if conflicts:
+        head = (f"{len(conflicts)} finished month(s) in {layout.root} were written with another commit, other "
+                f"snapshots or other settings than this run")
+        for line in conflicts[:20]:
+            print(f"  {line}", file=sys.stderr, flush=True)
+        if len(conflicts) > 20:
+            print(f"  ... and {len(conflicts) - 20} more", file=sys.stderr, flush=True)
+        if not args.allow_mixed:
+            print(f"refused: {head}; use a new output root, or --allow-mixed to resume anyway", file=sys.stderr)
+            return 3
+        say(f"--allow-mixed: {head}; resuming anyway")
     if args.dry_run:
         todo = [ym for ym in months if not layout.done(*ym)]
         print(f"{len(months)} months, {len(months) - len(todo)} done, {len(todo)} to run", flush=True)
@@ -889,6 +983,8 @@ def main(argv: list[str] | None = None) -> int:
     say(f"{host_name()} pid {os.getpid()}: {len(months)} months ({years[0]}..{years[-1]}), output root {layout.root}")
     say(f"factor set (read only) {args.factor_set}; memory cap {cap:.0f} GiB, need {args.min_free_gb:.0f} GiB free "
         f"before a month; --n-jobs-pv {args.n_jobs_pv} (1 on retries), {args.max_retries} retries")
+    if args.pv_from is not None:
+        say(f"solar output taken from {args.pv_from} (read only); wind turbines {args.wind_turbines or 'config default'}")
     say(f"logs: {layout.logs} (status.tsv, <year>_<mm>.log); stop after the current month: touch "
         f"{layout.logs / 'STOP'} (all nodes) or {layout.logs / ('STOP.' + host_name())}")
     return driver.run(months)

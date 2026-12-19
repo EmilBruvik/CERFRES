@@ -111,9 +111,23 @@ def test_combine_current_wins():
     assert t.set_index("gsrn").loc["570714700000000003", "file"] == "current"
 
 
+def test_wind_phases_by_connection_month():
+    """Step 12: the two Horns Rev turbines connected in July and August 2002 are two phases."""
+    t, _, _ = _turbines()
+    phases, _ = fe.wind_phases(t)
+    p = phases.set_index("GEM phase ID")
+    assert p.loc["ENS:570714700000000001", "Number of turbines"] == 1
+    assert p.loc["ENS:570714700000000002", "Start date"] == pd.Timestamp("2002-08-01")
+    assert p.loc["ENS:570714700000000005", "Number of turbines"] == 2       # Bornholm: same month
+    assert wf.operating_on(phases, "2005-12-31").sum() == 4
+    assert phases.loc[wf.operating_on(phases, "2002-12-31"), "Capacity (MW)"].sum() == pytest.approx(
+        fe.wind_phases(t, period="year")[0].pipe(lambda d: d.loc[wf.operating_on(d, "2002-12-31"), "Capacity (MW)"].sum()))
+    fs.check_unique_ids(phases)
+
+
 def test_wind_phases():
     t, _, _ = _turbines()
-    phases, rep = fe.wind_phases(t)
+    phases, rep = fe.wind_phases(t, period="year")
     p = phases.set_index("GEM phase ID")
     hr = p.loc["ENS:570714700000000001"]
     assert hr["Number of turbines"] == 2 and hr["Capacity (MW)"] == 4.0
@@ -128,6 +142,23 @@ def test_wind_phases():
     assert p.loc["ENS:570714700000000005", "Number of turbines"] == 2
     assert wf.operating_on(phases, "2005-12-31").sum() == 3
     fs.check_unique_ids(phases)
+
+
+def test_isolated_turbine_far_from_its_municipality_is_moved():
+    """Step 14 (A7): a made-up turbine of municipality A at sea, far from A's other turbines and
+    from every other turbine, is moved to A's median; one far from A but next to other turbines
+    (a test field) is kept."""
+    lat = [55.60, 55.61, 55.62, 55.63, 55.70, 55.70, 57.05, 57.051, 57.052]
+    lon = [12.00, 12.01, 12.02, 12.03, 6.74, 6.74, 8.88, 8.881, 8.882]
+    kom = ["A", "A", "A", "A", "A", "A", "A", "B", "B"]
+    u = pd.DataFrame({"lat": lat, "lon": lon, "mw": 1.0, "kommune": kom, "offshore": False},
+                     index=[f"t{i}" for i in range(9)])
+    fix = fe.fix_coordinates(u)
+    assert list(fix.index) == ["t4", "t5"]                     # two at one wrong point; t6 has neighbours
+    # the weighted median of all of A (7 turbines, 3 of them far off) lies among its 4 turbines on land
+    assert 55.60 <= fix.loc["t4", "lat"] <= 55.63 and 12.00 <= fix.loc["t4", "lon"] <= 12.03
+    off = u.assign(offshore=[False] * 4 + [True, True] + [False] * 3)
+    assert fe.fix_coordinates(off).empty                       # offshore turbines are not checked
 
 
 def test_ens_source_registered_not_redistributable():

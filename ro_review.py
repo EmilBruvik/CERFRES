@@ -80,7 +80,8 @@ DOUBTFUL = {
     "G100000910442": "Casimcea phase 2, 10 MW, undated: ANRE gives 5.8 MW (CEE Casimcea 2, in the 28.08.2013 list); "
                      "in no fleet (no start year), so neither year nor MW is changed.",
     "G100000917066": "Stejaru, 34 MW, 2014: GEM's point (44.18 N 24.88 E, Teleorman) is far from the farm in Tulcea "
-                     "county; location not corrected (no correction field for coordinates).",
+                     "county; location not corrected (no correction field for coordinates). Step 14: moved to the "
+                     "median of GEM's Tulcea farms (data/wind_fleet_corrections.csv).",
     "G100000919070": "Gebeleșis Erg, 70 MW, 2013: no turbines within 10 km of GEM's point; the farm (ERG's Corni / "
                      "Băleni area) lies about 45 km north; location not corrected.",
 }
@@ -100,7 +101,9 @@ CHECKED = {
                      "kept, location unknown.",
     "G100000910441": "Casimcea 1, 10 MW (Electricom), on the placeholder point: the name match is Casimcea Verbund, "
                      "another owner; kept, location unknown.",
-    "G100000919067": "Corugea, 70 MW (Enel), on the placeholder point: kept, location unknown.",
+    "G100000919067": "Corugea, 70 MW (Enel), on the placeholder point: kept, location unknown. Step 14: moved to the "
+                     "median of GEM's Tulcea farms (data/wind_fleet_corrections.csv), as every operating row on the "
+                     "placeholder point with a county.",
     "G100000919083": "Sălbatica 2, 70 MW (Enel), on the placeholder point: OSM's Sălbatica cluster (near phase 1) has "
                      "turbines for both phases; kept, location not corrected.",
 }

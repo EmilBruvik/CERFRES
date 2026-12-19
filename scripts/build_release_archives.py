@@ -237,13 +237,33 @@ def combine_csv(files: list[Path], output: Path) -> None:
                 writer.writerows(reader)
 
 
+# Folders of a run root that are never released (step 13): the per-farm wind series hold
+# register-derived per-farm values, ENS (Denmark) among them, that may not be redistributed.
+INTERNAL_FOLDERS = ("per-farm-series",)
+# file names of the internal series: per-farm wind and (step 13 addendum) per-row utility PV
+INTERNAL_NAMES = ("_wind_farms", "_pv_farms")
+RELEASED_FOLDERS = ("country-aggregated-production", "per-farm-production", "correction_factors")
+
+
+def release_inputs(root: Path, year: int) -> tuple[list[Path], list[Path], list[Path]]:
+    """The year's monthly series, grids and factor files; raises ValueError if one of them lies in an
+    internal folder (INTERNAL_FOLDERS), however it got there."""
+    series = monthly_files(root / RELEASED_FOLDERS[0] / str(year), "_pv_wind_country_timeseries.nc")
+    grids = monthly_files(root / RELEASED_FOLDERS[1] / str(year), "_pv_wind_grid.nc")
+    factors = monthly_files(root / RELEASED_FOLDERS[2] / str(year), "_pv_wind_country_factors.csv")
+    internal = [Path(os.path.realpath(root / d)) for d in INTERNAL_FOLDERS]
+    for f in (*series, *grids, *factors):
+        real = Path(os.path.realpath(f))
+        if any(d == real or d in real.parents for d in internal) or any(s in f.name for s in INTERNAL_NAMES):
+            raise ValueError(f"{f} is internal (per-farm series) and must not be released")
+    return series, grids, factors
+
+
 def build_year(task: tuple) -> tuple[int, str, int]:
     year, root, out_dir, version, tmp_root = task
     archive = out_dir / f"CERFRES_Europe_hourly_{year}_v{version}.zip"
     if not archive.exists():
-        series = monthly_files(root / "country-aggregated-production" / str(year), "_pv_wind_country_timeseries.nc")
-        grids = monthly_files(root / "per-farm-production" / str(year), "_pv_wind_grid.nc")
-        factors = monthly_files(root / "correction_factors" / str(year), "_pv_wind_country_factors.csv")
+        series, grids, factors = release_inputs(root, year)
 
         with tempfile.TemporaryDirectory(prefix=f"cerfres_{year}_", dir=tmp_root) as tmp:
             tmp_dir = Path(tmp)

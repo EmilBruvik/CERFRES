@@ -102,6 +102,9 @@ def test_romanian_list_rows_load_and_apply():
     excl = wf.read_exclusions(config.WIND_FLEET_EXCLUSIONS_CSV)
     corr = wf.read_corrections(config.WIND_FLEET_CORRECTIONS_CSV)
     ro_ex, ro_co = excl[excl["Country"] == "Romania"], corr[corr["Country"] == "Romania"]
+    # step 14 (A7): coordinate rows (test_coordinate_rows_only_move_placeholder_points); this test
+    # checks years, MW and exclusions
+    ro_co = ro_co[~ro_co["Field"].isin(["Latitude", "Longitude"])]
     years = ro_co[ro_co["Field"] == "Start year"]
     cap = ro_co[ro_co["Field"] == "Capacity (MW)"]
     gem_mw = {"G100000919261": 85.0, "G100000919832": 262.0, "G100000919317": 90.0, "G100000919058": 69.0,
@@ -140,9 +143,26 @@ def test_romanian_list_rows_load_and_apply():
 
 
 def test_doubtful_and_checked_rows_are_not_fixed():
+    """Their year, MW and status stay GEM's and they are not excluded. Step 14 (A7): coordinates are
+    not part of that review (it had no correction field for them): rows on GEM's placeholder point
+    or far from their county may be moved (test_coordinate_rows_only_move_placeholder_points)."""
     excl = wf.read_exclusions(config.WIND_FLEET_EXCLUSIONS_CSV)
     corr = wf.read_corrections(config.WIND_FLEET_CORRECTIONS_CSV)
+    corr = corr[~corr["Field"].isin(["Latitude", "Longitude"])]
     fixed = set(excl["GEM phase ID"]) | set(corr["GEM phase ID"])
     assert not set(rr.DOUBTFUL) & fixed
     assert not set(rr.CHECKED) & fixed
     assert not set(rr.DOUBTFUL) & set(rr.CHECKED)
+
+
+def test_coordinate_rows_only_move_placeholder_points():
+    """Step 14 (A7): Romania's coordinate corrections replace GEM's placeholder point, or (Stejaru) the
+    point ro_review notes as far from the farm's county, and move the row into Dobrogea."""
+    corr = wf.read_corrections(config.WIND_FLEET_CORRECTIONS_CSV)
+    ro = corr[(corr["Country"] == "Romania") & corr["Field"].isin(["Latitude", "Longitude"])]
+    assert len(ro) == 20 and ro["Note"].str.startswith(("Step 14 (A7)", "As the Latitude")).all()
+    lat, lon = ro[ro["Field"] == "Latitude"], ro[ro["Field"] == "Longitude"]
+    assert set(lat["GEM phase ID"]) == set(lon["GEM phase ID"])
+    old = set(zip(lat[wf.REPLACES_COL].astype(float), lon.set_index("GEM phase ID").loc[lat["GEM phase ID"], wf.REPLACES_COL].astype(float)))
+    assert old == {C, (44.1833, 24.8833)}
+    assert (lat["Value"].astype(float).between(44.0, 45.5)).all() and (lon["Value"].astype(float).between(27.5, 29.5)).all()
