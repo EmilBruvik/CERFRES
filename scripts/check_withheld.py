@@ -77,7 +77,7 @@ def scan(repo: Path = REPO, tables: list[Path] | None = None, files: list[str] |
         text = file_text(repo / rel)
         if not text:
             continue
-        for offset, v, row in wv.find_leaks(text, withheld):
+        for offset, v, row in wv.find_leaks(text, withheld, Path(rel).name):
             line = text.count("\n", 0, offset) + 1
             out.append(f"{rel}:{line}: {v:g} ({row}, Redistributable = no)")
     return (LEAKS if out else CLEAN), out

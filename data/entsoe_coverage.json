@@ -1,0 +1,44 @@
+{
+ "script": "scripts/build_entsoe_coverage.py",
+ "written": "2026-12-21T10:24:30+00:00",
+ "entsoe": {
+  "source": "monthly rows from /Data/gfi/vindenergi/nab015/validation/benchmark_1.3.0_step19/coverage/entsoe_months_2015_2025.csv",
+  "folder": "/Data/gfi/vindenergi/nab015/Actual_Generation/AggregatedGenerationPerType",
+  "dataset": "ENTSO-E Transparency Platform, Actual Generation per Production Type (16.1.B&C)",
+  "years": [
+   2015,
+   2025
+  ]
+ },
+ "eurostat": {
+  "file": "/Data/gfi/vindenergi/nab015/validation/benchmark_inputs/eurostat/nrg_bal_peh/2026-12-20/nrg_bal_peh_GEP.json",
+  "sha256": "a085d0668dd7fd117d9c67b121eb1080daa63c5db787c52a0d7dbb69fefd7676",
+  "dataset": "nrg_bal_peh, gross electricity production (GEP), GWh; RA420 solar photovoltaic, RA300 wind",
+  "updated": "2026-12-17T23:00:00+0100",
+  "doi": "10.2908/NRG_BAL_PEH",
+  "licence": "CC BY 4.0"
+ },
+ "rule": {
+  "tolerance": 0.2,
+  "min_low_years": 3,
+  "zones": "DK1/DK2, NO1-NO5, SE1-SE4: the country's sum over Eurostat",
+  "wind": "Wind, Wind Onshore, Wind Offshore: total wind (no split in nrg_bal_peh)",
+  "partial_years": "energy of the reported hours scaled to the year; fewer than 50% of the hours reported (zones: the country's) -> no_entsoe",
+  "eurostat_zero": "missing (no_eurostat)"
+ },
+ "counts": {
+  "coverage": {
+   "PV high": 8,
+   "PV low": 97,
+   "PV no_entsoe": 175,
+   "PV no_eurostat": 81,
+   "PV ok": 156,
+   "Wind low": 42,
+   "Wind no_entsoe": 43,
+   "Wind no_eurostat": 63,
+   "Wind ok": 369
+  },
+  "invalid_periods": 20,
+  "high_cases": 8
+ }
+}

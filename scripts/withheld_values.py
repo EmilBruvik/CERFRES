@@ -22,7 +22,8 @@ tables hold about 3 000 integer forms of four digits):
 Numbers inside URLs, ENTSO-E EIC codes, UUIDs, base64 blobs, identifiers written with leading zeros
 ("RE-005090") or after an identifier prefix (ID_PREFIXES: "registry 1234", "EPSG:3035") are not
 values. A hit inside one of the phrases of ALLOWED_CONTEXTS is allowed (checked by hand: another
-source's figure that equals a withheld value by chance; the phrases do not say which row).
+source's figure that equals a withheld value by chance; the phrases do not say which row). An entry
+of ALLOWED_IN_FILE allows one value inside one phrase in files of one name only.
 
 Used by scripts/build_release_archives.py (copy_release_data), scripts/fetch_official_capacity.py
 (--check-release) and scripts/check_withheld.py (every file git would commit). Standard library only.
@@ -73,6 +74,16 @@ ALLOWED_CONTEXTS = {
     "2014 821 → 851": "NVE fleet of Norway at the end of 2014 (CHANGELOG)",
     "| 2014 | 821 | 851 |": "NVE fleet of Norway at the end of 2014 (docs)",
     "| 2016 | 4 626 |": "GEM's Romanian wind at the end of 2016 (docs)",
+}
+# (file name, value, phrase) -> where the figure comes from: allowed only in a file of that name, only
+# for that value and only inside that phrase (checked by hand). For a CSV the phrase is a whole row,
+# its cells one per line as read_text gives them.
+ALLOWED_IN_FILE = {
+    # step 19: Eurostat nrg_bal_peh, Kosovo's PV gross generation 2016, written in MWh in the eurostat_mwh
+    # cell of the row Kosovo (XK), PV, 2016 of data/entsoe_coverage.csv; it equals a withheld value by
+    # chance and lies within reach of the cue of that value's source (the rows above it)
+    ("entsoe_coverage.csv", 127.0, "Kosovo (XK)\nPV\n2016\n0\n0\n8784\n0\n\nXK\n\n0\n127\n\nno_entsoe"):
+        "Eurostat nrg_bal_peh: Kosovo's PV in 2016, in MWh (data/entsoe_coverage.csv)",
 }
 _SPACES = " " + chr(0xA0) + chr(0x202F) + chr(0x2009)   # plain, no-break, narrow no-break, thin
 _GROUPED_RE = re.compile(r"(?<![\d.,])\d{1,3}(?:[" + _SPACES + r",]\d{3})+(?:[.,]\d+)?(?![\d])")
@@ -216,12 +227,17 @@ def withheld_values(tables: list[Path]) -> dict[float, str]:
     return {v: d for v, (_, d) in {**w.context, **w.anywhere}.items()}
 
 
-def _allowed(text: str, start: int, end: int) -> bool:
-    for phrase in ALLOWED_CONTEXTS:
-        i = text.find(phrase, max(0, end - len(phrase)), start + len(phrase))
-        if i != -1 and i <= start and i + len(phrase) >= end:
-            return True
-    return False
+def _inside(text: str, start: int, end: int, phrase: str) -> bool:
+    i = text.find(phrase, max(0, end - len(phrase)), start + len(phrase))
+    return i != -1 and i <= start and i + len(phrase) >= end
+
+
+def _allowed(text: str, start: int, end: int, value: float | None = None, file_name: str | None = None) -> bool:
+    if any(_inside(text, start, end, phrase) for phrase in ALLOWED_CONTEXTS):
+        return True
+    return file_name is not None and any(
+        name == file_name and v == value and _inside(text, start, end, phrase)
+        for name, v, phrase in ALLOWED_IN_FILE)
 
 
 def _near_cue(text: str, start: int, end: int, source: str) -> bool:
@@ -229,8 +245,9 @@ def _near_cue(text: str, start: int, end: int, source: str) -> bool:
     return any(cue in window for cue in SOURCE_CUES.get(source, (source,)))
 
 
-def find_leaks(text: str, withheld: Withheld) -> list[tuple[int, float, str]]:
-    """(offset, value, 'Source Area Year') of every withheld value written in text."""
+def find_leaks(text: str, withheld: Withheld, file_name: str | None = None) -> list[tuple[int, float, str]]:
+    """(offset, value, 'Source Area Year') of every withheld value written in text; file_name (the
+    file's name without folders) enables its ALLOWED_IN_FILE entries."""
     out, seen = [], set()
     for start, end, vals in number_tokens(text):
         for v in vals:
@@ -240,7 +257,7 @@ def find_leaks(text: str, withheld: Withheld) -> list[tuple[int, float, str]]:
                 row = withheld.context[v][1]
             else:
                 continue
-            if (start, v) in seen or _allowed(text, start, end):
+            if (start, v) in seen or _allowed(text, start, end, v, file_name):
                 continue
             seen.add((start, v))
             out.append((start, v, row))
@@ -251,7 +268,7 @@ def release_leaks(texts: dict[str, str], withheld: Withheld) -> list[str]:
     """'<file>: <value> (<row>)' for each withheld value written in one of the texts."""
     out = []
     for name, text in texts.items():
-        for v in sorted({v for _, v, _ in find_leaks(text, withheld)}):
+        for v in sorted({v for _, v, _ in find_leaks(text, withheld, Path(name).name)}):
             out.append(f"{name}: {v:g} ({withheld.row(v)}, Redistributable = no)")
     return out
 

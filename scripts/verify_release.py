@@ -6,6 +6,12 @@ For each month, in the grid files:
 - grid-wide, pv_power_mw + pv_power_mw_distributed equals the sum of pv_power_mw_2025 in each hour;
 - per country, the sum over the country's cells is compared with its pv_power_mw_2025. Cells shared
   with a neighbouring country contain both countries' output, so this check reports rather than asserts.
+
+It reads the grid only. The correction factors and the country series' onshore/offshore wind (step 18)
+are checked elsewhere: scripts/apply_wind_losses.py (onshore + offshore = wind_power_mw, per file),
+scripts/regenerate_factors.py (observed values equal the source set), scripts/build_factor_qa.py
+annual (implausible factors) and scripts/build_release_archives.py (check_wind_split: every series and
+factor file of the release has the separate wind).
 """
 from __future__ import annotations
 

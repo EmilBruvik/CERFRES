@@ -2,9 +2,13 @@
 """Combine a dataset's monthly files into one zip per year, and copy the release's data files.
 
 Each zip holds the year's country series, grid and correction factors. Existing zips are skipped,
-so an interrupted run can be restarted. The repository files in RELEASE_DATA_FILES (the official
-capacity tables and their README, from release 1.3.0) are copied next to the zips, and every file is
-listed in MD5SUMS.txt; scripts/publish_zenodo.py uploads the whole folder.
+so an interrupted run can be restarted. Step 18: the country series must hold
+wind_power_mw_onshore / wind_power_mw_offshore and the factor files the separate onshore and
+offshore wind factors (check_wind_split; --allow-no-split builds without them). The repository files in RELEASE_DATA_FILES (the official
+capacity tables and their README, from release 1.3.0; from step 19 also the ENTSO-E coverage table
+and the invalid-observation list) and the root's factor QA table (qa/factor_qa_annual.csv, which must
+have the coverage columns; --qa-table) are copied next to the zips, and every file is listed in
+MD5SUMS.txt; scripts/publish_zenodo.py uploads the whole folder.
 
 The tables are copied from data/, which holds the filtered tables (rows with Redistributable = yes
 only; step 9): one path. A "no" row in data/ stops the build, and so does any value of a withheld
@@ -45,7 +49,43 @@ RELEASE_DATA_FILES = (
     "data/official_wind_capacity.csv",
     "data/official_pv_capacity.csv",
     "data/official_capacity_README.md",
+    # step 19: the ENTSO-E coverage against Eurostat and the invalid observations derived from it
+    "data/entsoe_coverage.csv",
+    "data/entsoe_coverage_high.csv",
+    "data/entsoe_coverage.json",
+    "data/invalid_observations.csv",
 )
+# step 19: the factor QA table of the root (build_factor_qa.py annual) is released too; it must have
+# the coverage columns
+QA_TABLE = Path("qa") / "factor_qa_annual.csv"
+QA_REQUIRED_COLUMNS = ("Area", "Technology", "Year", "coverage", "coverage_ratio", "factor_calculated_median")
+# Columns left out of the released copy of the QA table: the modelled as-built capacity follows the
+# official totals, some of them withheld (Terna, ENTSO-E NGC: Redistributable = no), and the two
+# capacity factors on it would give it back (energy / (cf x hours))
+QA_RELEASE_DROP_COLUMNS = ("asbuilt_capacity_mw", "modelled_cf", "entsoe_cf_on_modelled_capacity")
+
+
+def check_qa_table(path: Path) -> list[str]:
+    """Problems (empty: none) with the factor QA table to be released."""
+    if not Path(path).is_file():
+        return [f"{path}: missing (build_factor_qa.py annual --out {QA_TABLE})"]
+    with Path(path).open("r", newline="", encoding="utf-8") as fin:
+        header = next(csv.reader(fin))
+    missing = [c for c in QA_REQUIRED_COLUMNS if c not in header]
+    return [f"{path}: lacks {missing} (rerun build_factor_qa.py scan and annual, step 19)"] if missing else []
+
+
+def copy_without_columns(src: Path, dst: Path, drop) -> None:
+    """src's CSV to dst without the columns drop (the other cells unchanged, text for text)."""
+    with Path(src).open("r", newline="", encoding="utf-8") as fin:
+        rows = list(csv.reader(fin))
+    keep = [i for i, c in enumerate(rows[0]) if c not in set(drop)]
+    with Path(dst).open("w", newline="", encoding="utf-8") as fout:
+        w = csv.writer(fout, lineterminator="\n")
+        for r in rows:
+            w.writerow([r[i] for i in keep])
+
+
 # Tables published with Redistributable = yes rows only (step 6c, Emil's decision of 2026-12-06). Since
 # step 9 (2026-12-07) data/ holds only those rows; the rows of sources whose terms forbid
 # redistribution (Terna, ENTSO-E NGC, MAVIR, SEAI) are in the full tables outside git, which the
@@ -105,7 +145,8 @@ def _yes_rows_text(path: Path) -> list[list[str]]:
 
 
 def copy_release_data(out_dir: Path, repo: Path = REPO, files=RELEASE_DATA_FILES,
-                      filtered=FILTERED_FILES, full_tables=None) -> list[tuple[str, str, int]]:
+                      filtered=FILTERED_FILES, full_tables=None, extra=(),
+                      drop_columns=None) -> list[tuple[str, str, int]]:
     """Copy each of files (paths relative to repo) to out_dir under its file name; returns
     (name, md5, bytes) per file. A missing file is an error: the release must not go without it.
     The files in filtered (data/'s official tables) must hold Redistributable = yes rows only, and
@@ -113,7 +154,11 @@ def copy_release_data(out_dir: Path, repo: Path = REPO, files=RELEASE_DATA_FILES
     is given. full_tables (default: default_full_tables(), the full tables outside git) are the tables
     whose withheld rows the copies are checked against (check_release_texts). Raises ValueError (and
     removes the copies) on a "no" row, a filtered table that differs from its full table, or a
-    withheld value in any copied file."""
+    withheld value in any copied file. extra: absolute paths copied the same way (the root's factor QA
+    table, step 19); drop_columns {file name: columns} (default: the QA table without
+    QA_RELEASE_DROP_COLUMNS) are left out of an extra file's copy."""
+    if drop_columns is None:
+        drop_columns = {QA_TABLE.name: QA_RELEASE_DROP_COLUMNS}
     full_tables = default_full_tables() if full_tables is None else [Path(p) for p in full_tables]
     full_by_name = {p.name: p for p in full_tables}
     out = []
@@ -140,6 +185,16 @@ def copy_release_data(out_dir: Path, repo: Path = REPO, files=RELEASE_DATA_FILES
                 fail(f"{src} differs from the Redistributable = yes rows of {full}; rebuild both with "
                      "scripts/fetch_official_capacity.py")
             print(f"{dst.name}: {kept} rows published (Redistributable = yes)", flush=True)
+    for src in extra:
+        src = Path(src)
+        if not src.is_file():
+            fail(f"release data file missing: {src}")
+        dst = out_dir / src.name
+        if src.name in drop_columns:
+            copy_without_columns(src, dst, drop_columns[src.name])
+        else:
+            shutil.copyfile(src, dst)
+        out.append((dst.name, md5_of(dst), dst.stat().st_size))
     leaks = check_release_texts([out_dir / name for name, _, _ in out], full_tables)
     if leaks:
         fail(f"{len(leaks)} withheld values in the release files: " + "; ".join(leaks[:10]))
@@ -259,11 +314,40 @@ def release_inputs(root: Path, year: int) -> tuple[list[Path], list[Path], list[
     return series, grids, factors
 
 
+SPLIT_SERIES_VARIABLES = ("wind_power_mw_onshore", "wind_power_mw_offshore")
+
+
+def check_wind_split(series: list[Path], factors: list[Path]) -> list[str]:
+    """Problems (empty: none) with the separate onshore and offshore wind of a release (step 18):
+    every country series must hold wind_power_mw_onshore / wind_power_mw_offshore (a loss root of
+    scripts/apply_wind_losses.py) and every factor file the columns of
+    factor_history.RELEASE_FACTOR_FILE_COLUMNS (scripts/regenerate_factors.py)."""
+    import factor_history as fh
+    probs = []
+    for path in series:
+        with h5py.File(path, "r") as f:
+            missing = [v for v in SPLIT_SERIES_VARIABLES if v not in f]
+        if missing:
+            probs.append(f"{path}: lacks {missing}")
+    for path in factors:
+        with path.open("r", newline="", encoding="utf-8") as fin:
+            header = next(csv.reader(fin))
+        if header != fh.RELEASE_FACTOR_FILE_COLUMNS:
+            probs.append(f"{path}: columns {header}, expected {fh.RELEASE_FACTOR_FILE_COLUMNS}")
+    return probs
+
+
 def build_year(task: tuple) -> tuple[int, str, int]:
-    year, root, out_dir, version, tmp_root = task
+    year, root, out_dir, version, tmp_root, *rest = task
+    require_split = rest[0] if rest else True
     archive = out_dir / f"CERFRES_Europe_hourly_{year}_v{version}.zip"
     if not archive.exists():
         series, grids, factors = release_inputs(root, year)
+        if require_split:
+            probs = check_wind_split(series, factors)
+            if probs:
+                raise ValueError(f"{year}: no separate onshore/offshore wind (--allow-no-split to build "
+                                 f"without): {probs[:3]} ({len(probs)} files)")
 
         with tempfile.TemporaryDirectory(prefix=f"cerfres_{year}_", dir=tmp_root) as tmp:
             tmp_dir = Path(tmp)
@@ -292,17 +376,25 @@ def main() -> None:
     parser.add_argument("--years", nargs="+", type=int, default=list(range(1995, 2026)))
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--tmp", type=Path, default=None, help="Scratch folder for intermediate files")
+    parser.add_argument("--allow-no-split", action="store_true",
+                        help="build without the separate onshore/offshore wind (series and factors before step 18)")
+    parser.add_argument("--qa-table", type=Path, default=None,
+                        help=f"the factor QA table to release (default: ROOT/{QA_TABLE}; step 19)")
     args = parser.parse_args()
 
     full_tables = default_full_tables()   # before the zips: the release check needs them
+    qa_table = args.qa_table or args.root / QA_TABLE
+    probs = check_qa_table(qa_table)
+    if probs:
+        raise SystemExit("; ".join(probs))
     args.out.mkdir(parents=True, exist_ok=True)
     tmp_root = args.tmp or args.out
     tmp_root.mkdir(parents=True, exist_ok=True)
-    tasks = [(year, args.root, args.out, args.version, tmp_root) for year in args.years]
+    tasks = [(year, args.root, args.out, args.version, tmp_root, not args.allow_no_split) for year in args.years]
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         results = list(pool.map(build_year, tasks))
 
-    data = copy_release_data(args.out, full_tables=full_tables)
+    data = copy_release_data(args.out, full_tables=full_tables, extra=[qa_table])
     with (args.out / "MD5SUMS.txt").open("w", encoding="utf-8") as fout:
         for year, md5, _ in sorted(results):
             fout.write(f"{md5}  CERFRES_Europe_hourly_{year}_v{args.version}.zip\n")

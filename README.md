@@ -174,7 +174,48 @@ cd "$FROZEN" && setsid nohup /Data/gfi/vindenergi/nab015/CERFRES_v1.2_env/bin/py
   --output-root $ROOT > $ROOT/logs/pipeline/driver_$(hostname -s).out 2>&1 < /dev/null &
 ```
 
-Remove the `STOP` file before starting again (the driver refuses to start while it exists). After the run, make the published factor set from the run's factors: `scripts/build_factor_qa.py scan --series-root $ROOT/country-aggregated-production --out <scan.csv>`, then `scripts/regenerate_factors.py --source $ROOT/correction_factors_run --source-layout release --previous <v1.2 correction_factors> --scan <scan.csv> --out $ROOT/correction_factors --changes <changes.csv>`.
+Remove the `STOP` file before starting again (the driver refuses to start while it exists). After the run, make the published factor set from the run's factors: `scripts/build_factor_qa.py scan --series-root $ROOT/country-aggregated-production --out <scan.csv>`, then `scripts/regenerate_factors.py --source $ROOT/correction_factors_run --source-layout release --previous <v1.2 correction_factors> --scan <scan.csv> --out $ROOT/correction_factors --changes <changes.csv>`. For the release, do this on the root with the wind loss (next section), whose country series carry the onshore/offshore split: the scan then also writes `Wind Onshore` and `Wind Offshore` rows, and `regenerate_factors.py` adds the separate wind factors (step 18; `--no-split` leaves them out).
+
+### Wind losses after the run: `scripts/apply_wind_losses.py` (step 17)
+
+The run has wake losses in its power curves but no other losses. The fixed loss for unavailability and electrical losses, 10 % for every country, onshore and offshore and every year (`wind_losses.WIND_OTHER_LOSSES`, the only place the value is set; PECD 4.2's average), is applied to a finished run root. The result is a new root:
+
+```bash
+python scripts/apply_wind_losses.py --source $ROOT --dest $ROOT-losses10 --years 2015 2025 --jobs 4
+```
+
+- **Multiplied by 0.90:** every wind variable (country series, both fleets; grid onshore and offshore; per-farm series).
+- **Unchanged:** PV variables (the PV per-farm file is copied byte for byte), chunking, compression and dtype.
+- **Onshore/offshore split of the country series (step 18):** the as-built series gets `wind_power_mw_onshore` and `wind_power_mw_offshore`. Offshore is the sum of the area's offshore farms in the month's per-farm file; onshore is the area's total minus offshore, so the two add up to `wind_power_mw` (checked on writing, tolerance 10⁻⁶ of the maximum, neither negative). The 2025-fleet series is not split: the per-farm files hold the as-built fleet only, and the grid cells mix areas. In Sweden the per-farm files put about 97 MW of SE2/SE3 border farms in the other zone (see the per-farm series above); these are onshore, so offshore is unaffected and the mismatch is only reported. A series month without its per-farm file is a problem, not skipped.
+- **`--parts`** (default all: `series grid wind_farms pv_farms factors`) writes only the parts named, for a test root.
+- **Factor files:** `Wind_Factor` / 0.90 for `observed` and `historical_fallback`, so corrected series (model × factor) are unchanged; placeholders stay. The separate onshore and offshore factors are not made here: they come from `regenerate_factors.py` on the scan of the loss root.
+- **Attributes:** every file gets `wind_other_losses`; the root gets `WIND_LOSSES.json`.
+- **Guards:**
+  - A file or root that already has the loss is refused.
+  - `--dest` must be new and outside `--source`; the source is only read.
+  - Months the run is still writing are skipped.
+  - Every written file is compared with its source; one that differs is renamed `*.FAILED`.
+  - A restart keeps the finished files.
+- **Not copied:** figures and logs (the run's figures show the wind without the loss).
+- **Cost:** about 1.5 min per month with `--jobs 4` (7 months: 10.5 min, under 1 GB per worker) and about 5 GB per year (grid 4.0 GB, per-farm series 0.8–1.0 GB).
+- **Why not `config.py`:** the value is not in `config.py`, so a running or resumed run and its `cerfres_settings` are not affected.
+
+**Release steps:** run them on the new root (`$ROOT-losses10`):
+
+1. `build_factor_qa.py scan` (writes the split rows, the kept hours per factor and, from step 19, the hours ENTSO-E reports);
+2. `regenerate_factors.py` (adds the onshore and offshore factors; the combined `Wind_Factor` of observed months is recomputed from the loss root's series, `--keep-run-wind` keeps the run's / 0.90; step 19: invalid months get the fallback value, `data/invalid_observations.csv`);
+3. `build_factor_qa.py annual --scan <scan.csv> --factor-set $ROOT/correction_factors --out $ROOT/qa/factor_qa_annual.csv` (step 19: adds the ENTSO-E coverage columns; needs the Eurostat snapshot, by default the newest under `benchmark_inputs/eurostat/nrg_bal_peh/`, else `--eurostat`, and stops on a scan without the reported hours);
+4. `build_release_archives.py` (stops if a series has no split or a factor file has no split columns, `--allow-no-split` for an old root; from step 19 it also stops without `$ROOT/qa/factor_qa_annual.csv` with the coverage columns, `--qa-table`, and copies it into the release).
+
+A scan of the loss root compared with factors of the run's root flags every wind row with `factor_differs_from_series` (ratio 0.90), so the two cannot be mixed unnoticed. `rule1_checksums.py` and `verify_release.py` treat the wind grid variables as fixed between releases, so they report the 10 % as a change. Compare the loss root with its source through `WIND_LOSSES.json` instead.
+
+### Benchmark against other datasets: `scripts/benchmark_datasets.py`
+
+This script compares CERFRES with PECD 4.2, EMHIRES and Renewables.ninja against ENTSO-E's observed generation, as true capacity factors under fixed rules. CERFRES has two rows: uncorrected (with the 10 % wind loss), and calibrated per country, technology and calendar month on the other years 2015–2025 (test year excluded). From step 18 there are two tables: the main table (uncorrected CERFRES, PECD, EMHIRES, Ninja, over their common countries and hours) and the calibrated table (all rows, the calibrated one included, over their common countries and hours); PV capacity factors use official DC capacity by the step 18 rule. These benchmark factors are not the released ones (those are per year and month, from the same month). It writes CSV and LaTeX tables, figures and a `RULES.md` to an output folder outside the repository. `scripts/fetch_pecd.py` downloads the PECD 4.2 input. Rules, outputs and the commands for the final tables: `docs/benchmark.md`.
+
+```bash
+python scripts/benchmark_datasets.py --year 2015 --cerfres-root <run root> --out-dir <new folder> --paper-check --steps
+```
 
 ## Project Structure
 
@@ -187,6 +228,8 @@ CERFRES/
 ├── wind_farms.py                          # From 1.3.0: rows grouped into wind farms (register ids, else distance) and their turbine counts, for the wake model
 ├── pv_rooftop.py                          # From 1.3.0: distributed PV placed and shaped by population (profile boxes, zone shares)
 ├── factor_history.py                      # Factor status values and the historical fallback
+├── entsoe_coverage.py                     # Step 19: ENTSO-E coverage against Eurostat and the derived invalid periods
+├── wind_losses.py                         # Steps 17-18: the fixed 10 % wind loss (WIND_OTHER_LOSSES), its attributes, and the onshore/offshore split
 ├── requirements.txt                       # Python dependencies
 ├── CHANGELOG.md                           # Changes and known issues per release
 ├── scripts/
@@ -194,16 +237,21 @@ CERFRES/
 │   ├── run_pipeline.py                    # From 1.3.0: restartable run over many months (resume, out-of-memory retries, two nodes)
 │   ├── validate_offshore_wind_output.py   # Validates offshore wind output files
 │   ├── build_factor_qa.py                 # QA tables of the factors, from series and ENTSO-E files
+│   ├── build_entsoe_coverage.py           # Step 19: data/entsoe_coverage*.csv/json and data/invalid_observations.csv
 │   ├── regenerate_factors.py              # Rewrites factor files without simulating
 │   ├── regenerate_distributed_grid.py     # Rewrites grid files without simulating (only with the utility profile, config.PV_DISTRIBUTED_PROFILE = "utility")
 │   ├── verify_release.py                  # Compares a new dataset with the previous one
 │   ├── rule1_checksums.py                 # Checksums of the protected grid variables
-│   ├── build_release_archives.py          # Builds the yearly zips; from 1.3.0 also copies the official capacity tables and their README (data/official_capacity_README.md)
+│   ├── apply_wind_losses.py               # Steps 17-18: new root with the 10 % wind loss applied to a finished run, and the onshore/offshore split of the country series
+│   ├── benchmark_datasets.py              # Steps 16-18: benchmark against PECD 4.2, EMHIRES and Ninja (docs/benchmark.md)
+│   ├── fetch_pecd.py                      # Step 16: downloads PECD 4.2 from the CDS
+│   ├── build_release_archives.py          # Builds the yearly zips; from 1.3.0 also copies the official capacity tables and their README (data/official_capacity_README.md); from step 19 the coverage files and qa/factor_qa_annual.csv
 │   └── publish_zenodo.py                  # Creates a new Zenodo version
 ├── notebooks/
 │   ├── complementarity_analysis.ipynb     # Analysis of wind/solar complementarity across Europe
 │   └── validation.ipynb                   # Model validation against ENTSO-E actual generation
 ├── docs/
+│   ├── benchmark.md                       # Steps 16-18: benchmark rules, outputs and the commands for the final tables
 │   ├── fleet_sources.md                   # From 1.3.0: farm-list sources per country, licences, scaling to official totals (e.g. Italy's CERFRES estimate wind rows) and their checks
 │   └── zenodo_description_v1.2.0.html     # Dataset description for the Zenodo record
 └── tests/                                 # Run with: python -m pytest tests
@@ -220,6 +268,7 @@ CERFRES/
 | `pv_power_mw` | As-built, including distributed PV and solar-thermal plants (almost all in Spain) |
 | `pv_power_mw_2025` | Fixed 2025 fleet, including distributed PV and solar-thermal plants (almost all in Spain) |
 | `wind_power_mw` | As-built |
+| `wind_power_mw_onshore`, `wind_power_mw_offshore` | As-built onshore and offshore wind; they add up to `wind_power_mw` (from 1.3.0, step 18; written by `scripts/apply_wind_losses.py`, so only in a root with the wind loss and in the release) |
 | `wind_power_mw_2025` | Fixed 2025 fleet |
 
 **Time labels (UTC).** Wind at label t is the instantaneous CERRA wind at valid time t. Solar at label t is the mean over the hour [t, t + 1 h), so the label is the start of the hour, as in ENTSO-E's data (CERRA's radiation at valid time t covers the hour ending at t; the model shifts it by one hour). The attribute `wind_time` says the same.
@@ -245,15 +294,32 @@ There is no as-built distributed grid. Use the country series for the as-built f
 
 ### Correction factors
 
-`correction_factors/{year}/{mm}_{year}_pv_wind_country_factors.csv` has the columns `Area`, `PV_Factor`, `Wind_Factor`, `PV_Status` and `Wind_Status`. In the yearly zips, the months are joined in order without a month column, with 47 rows per month.
+`correction_factors/{year}/{mm}_{year}_pv_wind_country_factors.csv` has the columns `Area`, `PV_Factor`, `Wind_Onshore_Factor`, `Wind_Offshore_Factor`, `Wind_Factor`, `PV_Status`, `Wind_Onshore_Status`, `Wind_Offshore_Status` and `Wind_Status` (from 1.3.0, step 18; before: `Area`, `PV_Factor`, `Wind_Factor`, `PV_Status`, `Wind_Status`). In the yearly zips, the months are joined in order without a month column, with 47 rows per month.
+
+| Column | Applies to | Computed from |
+|---|---|---|
+| `PV_Factor` | `pv_power_mw` | ENTSO-E "Solar" |
+| `Wind_Onshore_Factor` | `wind_power_mw_onshore` | ENTSO-E "Wind Onshore" |
+| `Wind_Offshore_Factor` | `wind_power_mw_offshore` | ENTSO-E "Wind Offshore" |
+| `Wind_Factor` | `wind_power_mw` (total) | ENTSO-E onshore + offshore |
+
+Every factor is per area, technology and month of each year: the ratio of observed to modelled energy over the month's hours where both exceed 1 MW and the hourly ratio is within ±20 % of the month's median ratio (`functions.get_correction_factor`; with 10 kept hours or fewer, the plain ratio of the sums). Wind is compared with the ENTSO-E hour ending at the series time. The modelled series is the as-built series with the loss, PV including distributed PV.
+
+**Correcting total wind:** `Wind_Onshore_Factor × wind_power_mw_onshore + Wind_Offshore_Factor × wind_power_mw_offshore`, or `Wind_Factor × wind_power_mw`. The two agree closely but not exactly where the onshore and offshore factors differ (2021–2025 test: the corrected monthly total within 2 % in every area). Apply a status's rule (below) to each part.
 
 | Status | Meaning | Value |
 |---|---|---|
 | `observed` | Calculated from ENTSO-E generation and the as-built series | The factor |
-| `historical_fallback` | No usable ENTSO-E data for this month; recency-weighted mean of the area's `observed` factors for the same calendar month | The fallback |
-| `no_observation` | ENTSO-E has too little data for this month, and for fallback months no `observed` factor exists | Placeholder 1.0; do not treat it as "no bias" |
-| `no_modelled_fleet` | The modelled as-built fleet is empty | Placeholder 0.0 or 1.0; do not apply it, because 0.0 gives zero generation |
-| `invalid_observation` | ENTSO-E data exist but do not describe the area's generation | Calculated factor; do not use it |
+| `historical_fallback` | No usable ENTSO-E data for this month (1995–2014; the UK from June 2021); recency-weighted mean of the area's usable factors for the same calendar month | The fallback |
+| `combined_observation` | Onshore/offshore only: the area has both modelled onshore and offshore wind, but ENTSO-E reports one type only (offshore under onshore, or not at all) | The combined `Wind_Factor` of the month, for both parts |
+| `few_observations` | Onshore/offshore only: 10 hours or fewer kept by the ±20 % rule | The plain ratio of the month's sums; not used for the fallback |
+| `no_observation` | ENTSO-E has too little data for this month; for fallback months: the area has no usable factor in at least one calendar month (from 1.3.0, step 19: a fallback needs at least one full year) | Placeholder 1.0; do not treat it as "no bias" |
+| `no_modelled_fleet` | The modelled as-built fleet of the type is empty (for offshore: areas without offshore wind) | Placeholder 0.0 or 1.0; do not apply it, because 0.0 gives zero generation |
+| `invalid_observation` | ENTSO-E data exist but do not describe the area's generation: `data/invalid_observations.csv` (from 1.3.0, step 19; PV and wind, see "ENTSO-E coverage" below) | The fallback of the calendar month (from usable months), else 1.0; not the calculated factor. Do not treat it as observed |
+
+The fallback uses `observed` months; for the onshore and offshore factors also `combined_observation` months. `invalid_observation` months never count. Its weights rise linearly with the date. From 1.3.0 (step 19) a fallback is made only where every calendar month has at least one usable factor (`factor_history.MIN_FALLBACK_CALENDAR_MONTHS` = 12, i.e. at least one full year). Otherwise every fallback month of the area and technology is 1.0 with `no_observation`, never a silent 1.0. This applies to Netherlands PV and wind, Romania, Hungary, Moldova and SE1–SE4 PV, and Bosnia and Herzegovina wind (every month invalid or nearly so). It also applies to Cyprus PV, NO1 PV and Ukraine (fewer than 12 calendar months observed). The onshore and offshore fallback follows the combined one with one difference: `no_modelled_fleet` for a type is decided by that type's 2025 as-built energy, so an area without offshore wind gets `no_modelled_fleet` for offshore in every year. The factors are reproducible from the released files: `build_factor_qa.py scan` on the released series and the ENTSO-E files, then `regenerate_factors.py`.
+
+**The value of an invalid month.** An `invalid_observation` month carries the fallback of its calendar month, the same value a 1995–2014 month of that area gets, or 1.0 where there is no fallback. It never carries the factor calculated from the incomplete ENTSO-E data, which would be about 0.3 for Austria and close to 0 for Dutch PV. A user who ignores the status therefore applies a plausible factor, never one that removes most of the generation. The calculated factor is kept in `qa/factor_qa_annual.csv` (`factor_calculated_median`).
 
 Observation windows run from January 2015 to December 2025, except for the UK. ENTSO-E has no complete per-type UK generation after May 2021, so all UK factors from June 2021 are `historical_fallback`, built from January 2015 to May 2021.
 
@@ -268,9 +334,19 @@ Observation windows run from January 2015 to December 2025, except for the UK. E
 | Germany | 43 % | 23 % |
 | Netherlands | 59 % | 22 % |
 
-- **Wake losses (from 1.3.0, step 13).** With `--wind-wakes jensen` (the default) each farm's power curve is multiplied by its wake efficiency (Jensen/Katic, its turbines on a square grid 8.6 rotor diameters apart, uniform wind rose; `wind_model.py`). The files' attribute `wind_wakes` says which was used. A farm's turbine count is the register's, else capacity / the register's turbine rating, else capacity / the typical rating of the row's build-year class (`data/wind_turbine_typical.csv`, step 13 addendum). The modelled losses are lower than published offshore wake losses (a known limitation of the uniform rose and fixed spacing; not tuned). Availability, electrical losses and curtailment are still not modelled, and `wake_loss_factor` stays 1.0.
-- **Observed factors reproduce ENTSO-E monthly energy.** Multiplying an area's as-built series by an `observed` factor gives ENTSO-E generation for that month. The QA column `published_over_series_factor` compares each factor with one recomputed from the series, and is 1 except for Croatia wind in February 2025 (0.15 %). The v1.1 factors came from an earlier run and do not have this property; see [CHANGELOG.md](CHANGELOG.md).
-- **Check the QA table before using a factor.** `qa/factor_qa_annual.csv` lists factor, modelled energy, ENTSO-E energy and as-built capacity per area, technology and year, with implausible values flagged.
+- **Wake losses (from 1.3.0, step 13).** With `--wind-wakes jensen` (the default) each farm's power curve is multiplied by its wake efficiency (Jensen/Katic, its turbines on a square grid 8.6 rotor diameters apart, uniform wind rose; `wind_model.py`). The files' attribute `wind_wakes` says which was used. A farm's turbine count is the register's, else capacity / the register's turbine rating, else capacity / the typical rating of the row's build-year class (`data/wind_turbine_typical.csv`, step 13 addendum). The modelled losses are lower than published offshore wake losses (a known limitation of the uniform rose and fixed spacing; not tuned). Curtailment is not modelled, and `wake_loss_factor` stays 1.0 in the run. Availability and electrical losses are a fixed 10 % applied after the run (step 17, `scripts/apply_wind_losses.py`). A root written by that script has the attribute `wind_other_losses`, and its wind factors are the run's / 0.90.
+- **Observed factors reproduce ENTSO-E monthly energy closely, not exactly.** Multiplying an area's as-built series by an `observed` factor gives about the ENTSO-E generation of that month; hours outside ±20 % of the month's median ratio (outages, curtailment, reporting gaps) do not enter the factor. The QA column `published_over_series_factor` compares each factor with one recomputed from the series, and is 1 except for Croatia wind in February 2025 (0.15 %). The v1.1 factors came from an earlier run and do not have this property; see [CHANGELOG.md](CHANGELOG.md).
+- **Check the QA table before using a factor.** `qa/factor_qa_annual.csv` lists factor, modelled energy, ENTSO-E energy and as-built capacity per area, technology and year, with implausible values flagged. From 1.3.0 (step 19) it is part of the release and has the ENTSO-E coverage columns described below. The released copy leaves out `asbuilt_capacity_mw`, `modelled_cf` and `entsoe_cf_on_modelled_capacity`. The as-built capacity follows official totals, some of which may not be redistributed (Terna, ENTSO-E NGC), and the two capacity factors would give it back.
+
+### ENTSO-E coverage (step 19)
+
+ENTSO-E does not report all generation in every country. A factor calibrated on incomplete data multiplies the series down by the missing share. The coverage compares ENTSO-E's annual generation with Eurostat's.
+
+- **Columns** (`qa/factor_qa_annual.csv`, 2015–2025; `data/entsoe_coverage.csv` per area, technology and year): `coverage` is `ok`, `low`, `high`, `no_eurostat` or `no_entsoe`, and `coverage_ratio` is ENTSO-E / Eurostat. `low` and `high` mean outside 1 ± 0.2 (`entsoe_coverage.COVERAGE_TOLERANCE`). This is the same limit and the same function as the benchmark's usability rule for calibrated rows.
+- **Eurostat:** `nrg_bal_peh` (gross electricity production by plant type), indicator GEP. Wind is RA300, PV is RA420 and solar thermal is RA410. The snapshot of 2026-12-20 was updated by Eurostat on 2026-12-17 (doi:10.2908/NRG_BAL_PEH, CC BY 4.0); its path and SHA-256 are in `data/entsoe_coverage.json`. Eurostat is national and has total wind only (the API gives no onshore/offshore split). So the zones of Denmark, Norway and Sweden get the country's ratio (the sum of the zones over Eurostat), and `Wind`, `Wind Onshore` and `Wind Offshore` all get the total-wind ratio. A missing Eurostat value or a 0 gives `no_eurostat`: a Eurostat 0 is never taken as real generation. Åland has no Eurostat value.
+- **Hours:** ENTSO-E's energy is summed over the hours it reports and scaled to the full year (energy × hours of the year / reported hours). The column `entsoe_reported_share` gives the reported share. With fewer than half the hours reported (zones: the country's share) the year is `no_entsoe`, because scaling a few hours to a year says nothing about coverage (Croatia wind 2018: 0.01 % of the hours).
+- **Invalid rule** (fixed before its effect on the factors was looked at; `entsoe_coverage.derive_invalid_periods`, applied the same way to every area and technology). `low` in 3 or more consecutive years makes those years invalid. Any year that is not `low` (`ok`, `high`, `no_eurostat`, `no_entsoe`) breaks the run. The period is extended to the following years without Eurostat data only while ENTSO-E still reports at least half the hours and its scaled energy stays below 0.8 × the last Eurostat value, i.e. ENTSO-E shows no sign that the reporting changed. `high` years are listed in `data/entsoe_coverage_high.csv` and are never marked. The three hand entries (Netherlands PV from October 2018, Switzerland PV 2015–2019, Austria PV 2019–2023) are merged with the derived periods. The result is `data/invalid_observations.csv`, with the source, the low years, the extension and the ratio range of each entry. A `Wind` entry applies to `Wind_Factor`, `Wind_Onshore_Factor` and `Wind_Offshore_Factor`.
+- **Rebuild:** `python scripts/build_entsoe_coverage.py --out-dir DIR` (ENTSO-E files, the Eurostat snapshot under `benchmark_inputs/eurostat/nrg_bal_peh/`). Copy the four outputs into `data/` to change the list.
 
 ## Known Issues
 

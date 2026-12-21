@@ -145,10 +145,15 @@ def test_fallback_rows_are_excluded_from_inputs(factor_set):
     assert result.value < 2.0
 
 
+def full_year(area: str, technology: str, year: int, value: float = 2.0) -> list[dict]:
+    """Observed rows of every calendar month (step 19: a fallback needs one full year)."""
+    return [{"Area": area, "Technology": technology, "Year": year, "Month": m, "Factor": value,
+             "Status": fh.STATUS_OBSERVED} for m in range(1, 13)]
+
+
 def test_invalid_and_placeholder_rows_are_excluded_from_inputs():
-    rows = []
+    rows = full_year(DE, "PV", 2015)
     for year, factor, status in (
-        (2015, 2.0, fh.STATUS_OBSERVED),
         (2016, 500.0, fh.STATUS_INVALID_OBSERVATION),
         (2017, 1.0, fh.STATUS_NO_OBSERVATION),
         (2018, 0.0, fh.STATUS_NO_MODELLED_FLEET),
@@ -160,16 +165,38 @@ def test_invalid_and_placeholder_rows_are_excluded_from_inputs():
 
 def test_each_area_uses_its_own_window():
     rows = []
-    for year, month, factor in ((2021, 5, 1.0), (2021, 6, 50.0), (2025, 12, 50.0)):
-        for area in AREAS:
-            rows.append(
-                {"Area": area, "Technology": "Wind", "Year": year, "Month": month, "Factor": factor, "Status": fh.STATUS_OBSERVED}
-            )
+    for area in AREAS:
+        rows += full_year(area, "Wind", 2016, 1.0)
+        for year, month, factor in ((2021, 6, 50.0), (2025, 12, 50.0)):
+            rows.append({"Area": area, "Technology": "Wind", "Year": year, "Month": month, "Factor": factor,
+                         "Status": fh.STATUS_OBSERVED})
     history = fh.FactorHistory(pd.DataFrame(rows))
-    assert history.fallback(UK, "Wind", 6).status == fh.STATUS_NO_OBSERVATION
-    assert history.fallback(UK, "Wind", 5).value == 1.0
-    assert history.fallback(DE, "Wind", 6).value == 50.0
-    assert history.fallback(DE, "Wind", 12).value == 50.0
+    # the UK's window ends in May 2021: its June 2021 and December 2025 rows are not used
+    assert history.fallback(UK, "Wind", 6) == fh.FallbackFactor(1.0, fh.STATUS_HISTORICAL_FALLBACK)
+    assert history.fallback(UK, "Wind", 12).value == 1.0
+    assert history.fallback(DE, "Wind", 6).value > 40.0
+    assert history.fallback(DE, "Wind", 12).value > 40.0
+
+
+def test_fallback_needs_every_calendar_month():
+    """Step 19: with a usable factor in 11 calendar months only, no month gets a fallback."""
+    rows = [r for r in full_year(DE, "PV", 2016) if r["Month"] != 7]
+    history = fh.FactorHistory(pd.DataFrame(rows))
+    assert history.usable_calendar_months(DE, "PV") == 11
+    for month in (1, 7):
+        assert history.fallback(DE, "PV", month) == fh.FallbackFactor(fh.NO_HISTORY_FACTOR, fh.STATUS_NO_OBSERVATION)
+    rows += [{"Area": DE, "Technology": "PV", "Year": 2020, "Month": 7, "Factor": 3.0, "Status": fh.STATUS_OBSERVED}]
+    history = fh.FactorHistory(pd.DataFrame(rows))
+    assert history.fallback(DE, "PV", 7) == fh.FallbackFactor(3.0, fh.STATUS_HISTORICAL_FALLBACK)
+    assert history.fallback(DE, "PV", 1) == fh.FallbackFactor(2.0, fh.STATUS_HISTORICAL_FALLBACK)
+
+
+def test_fallback_without_usable_months():
+    """Every observed month invalid: no fallback, an explicit no_observation with 1.0."""
+    rows = [dict(r, Status=fh.STATUS_INVALID_OBSERVATION, Factor=0.3) for r in full_year(DE, "PV", 2016)]
+    history = fh.FactorHistory(pd.DataFrame(rows))
+    assert history.usable_calendar_months(DE, "PV") == 0
+    assert history.fallback(DE, "PV", 5) == fh.FallbackFactor(fh.NO_HISTORY_FACTOR, fh.STATUS_NO_OBSERVATION)
 
 
 def test_no_history_is_reported_with_a_status():
@@ -257,26 +284,53 @@ def test_resolve_status(kwargs, expected):
 
 def test_invalid_observation_period_is_applied(monkeypatch):
     entry = fh.InvalidObservation(DE, "PV", (2018, 10), (2019, 2), "test")
-    monkeypatch.setattr(fh, "INVALID_OBSERVATIONS", (entry,))
+    monkeypatch.setattr(fh, "invalid_observations", lambda: (entry,))
     assert fh.resolve_status(DE, "PV", 2018, 10, 0.01, 10.0) == fh.STATUS_INVALID_OBSERVATION
     assert fh.resolve_status(DE, "PV", 2019, 3, 0.01, 10.0) == fh.STATUS_OBSERVED
     assert fh.resolve_status(DE, "Wind", 2018, 10, 0.01, 10.0) == fh.STATUS_OBSERVED
 
 
+def test_wind_entry_applies_to_all_wind_factors(monkeypatch):
+    """Step 19: a wind entry makes the combined, onshore and offshore factors invalid alike."""
+    entry = fh.InvalidObservation(DE, "Wind", (2019, 1), (2021, 12), "test")
+    monkeypatch.setattr(fh, "invalid_observations", lambda: (entry,))
+    for tech in ("Wind", fh.WIND_ONSHORE, fh.WIND_OFFSHORE):
+        assert fh.is_invalid_observation(DE, tech, 2020, 6)
+        assert not fh.is_invalid_observation(DE, tech, 2022, 1)
+    assert not fh.is_invalid_observation(DE, "PV", 2020, 6)
+    assert fh.resolve_split_status(DE, fh.WIND_OFFSHORE, 2020, 6, 0.4, 10.0, "separate", 200) == \
+        fh.STATUS_INVALID_OBSERVATION
+
+
+def test_repository_list_contains_the_manual_entries():
+    entries = fh.read_invalid_observations()
+    for m in fh.MANUAL_INVALID_OBSERVATIONS:
+        assert any(e.area == m.area and e.technology == m.technology and e.first_month <= m.first_month
+                   and m.last_month <= e.last_month for e in entries), m
+
+
 @pytest.mark.parametrize(
-    "area,year,month,expected",
+    "area,technology,year,month,expected",
     [
-        ("Netherlands (NL)", 2018, 9, False),
-        ("Netherlands (NL)", 2018, 10, True),
-        ("Netherlands (NL)", 2025, 12, True),
-        ("Switzerland (CH)", 2019, 12, True),
-        ("Switzerland (CH)", 2020, 1, False),
-        ("Austria (AT)", 2018, 12, False),
-        ("Austria (AT)", 2023, 12, True),
-        ("Austria (AT)", 2024, 1, False),
-        ("Belgium (BE)", 2015, 1, False),
+        # step 19: data/invalid_observations.csv (ENTSO-E coverage rule merged with the hand entries)
+        ("Netherlands (NL)", "PV", 2015, 1, True),
+        ("Netherlands (NL)", "PV", 2018, 9, True),
+        ("Netherlands (NL)", "PV", 2025, 12, True),
+        ("Switzerland (CH)", "PV", 2019, 12, True),
+        ("Switzerland (CH)", "PV", 2020, 1, False),
+        ("Austria (AT)", "PV", 2018, 12, False),
+        ("Austria (AT)", "PV", 2019, 1, True),
+        ("Austria (AT)", "PV", 2025, 12, True),
+        ("Belgium (BE)", "PV", 2015, 1, False),
+        ("Germany (DE)", "PV", 2023, 6, False),
+        ("Netherlands (NL)", "Wind", 2023, 6, True),
+        ("Netherlands (NL)", "Wind Offshore", 2023, 6, True),
+        ("Germany (DE)", "Wind", 2023, 6, False),
+        ("Greece (GR)", "Wind", 2019, 12, True),
+        ("Greece (GR)", "Wind", 2020, 1, False),
+        ("SE3", "PV", 2022, 1, True),
+        ("SE3", "PV", 2021, 12, False),
     ],
 )
-def test_screened_pv_observations(area, year, month, expected):
-    assert fh.is_invalid_observation(area, "PV", year, month) is expected
-    assert fh.is_invalid_observation(area, "Wind", year, month) is False
+def test_screened_observations(area, technology, year, month, expected):
+    assert fh.is_invalid_observation(area, technology, year, month) is expected

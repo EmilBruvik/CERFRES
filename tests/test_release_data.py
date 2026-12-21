@@ -96,7 +96,36 @@ def test_fallback_is_constant_for_each_calendar_month(factors):
         assert pre_2015.groupby(["Area", "Month"])[column].nunique().max() == 1
 
 
-def test_fallback_rows_equal_formula_on_observed_rows(factors):
+def release_version(root: Path = RELEASE) -> tuple[int, ...]:
+    """The release's version: CERFRES_RELEASE_VERSION, else the newest ROOT/release/v* folder (the
+    1.2.0 root has release/v1.2.0), else config.CERFRES_VERSION (a new root before its archives)."""
+    text = os.environ.get("CERFRES_RELEASE_VERSION")
+    if not text:
+        found = sorted((tuple(int(x) for x in p.name[1:].split(".")), p.name[1:])
+                       for p in (root / "release").glob("v*") if p.is_dir() and p.name[1:].replace(".", "").isdigit())
+        text = found[-1][1] if found else config.CERFRES_VERSION
+    return tuple(int(x) for x in text.split("."))
+
+
+def fallback_rule_months(version: tuple[int, ...]) -> int:
+    """The calendar months a fallback needed when the release was made: before 1.3.0 any usable factor of
+    the calendar month was enough (1); from 1.3.0 (step 19) every calendar month must have one."""
+    return 1 if version < (1, 3, 0) else fh.MIN_FALLBACK_CALENDAR_MONTHS
+
+
+def test_release_version_and_its_fallback_rule(tmp_path, monkeypatch):
+    monkeypatch.delenv("CERFRES_RELEASE_VERSION", raising=False)
+    (tmp_path / "release" / "v1.2.0").mkdir(parents=True)
+    (tmp_path / "release" / "superseded_A1_v1.2.0").mkdir()
+    assert release_version(tmp_path) == (1, 2, 0) and fallback_rule_months((1, 2, 0)) == 1
+    (tmp_path / "release" / "v1.3.0").mkdir()
+    assert release_version(tmp_path) == (1, 3, 0) and fallback_rule_months((1, 3, 0)) == 12
+    assert release_version(tmp_path / "new") == tuple(int(x) for x in config.CERFRES_VERSION.split("."))
+
+
+def test_fallback_rows_equal_formula_on_observed_rows(factors, monkeypatch):
+    # the fallback rule of the release's own version (the 1.2.0 set predates step 19's full-year rule)
+    monkeypatch.setattr(fh, "MIN_FALLBACK_CALENDAR_MONTHS", fallback_rule_months(release_version()))
     rows = []
     for technology, (factor_col, status_col) in fh.TECHNOLOGY_COLUMNS.items():
         rows.append(
