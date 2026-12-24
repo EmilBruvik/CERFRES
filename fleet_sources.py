@@ -525,22 +525,104 @@ def published_rows(df: pd.DataFrame, loaders: Mapping[str, FleetSource] | None =
     return ~restricted_mask(df, loaders)
 
 
-#the fewest restricted rows a published cell may be built from, in any published fleet (step 8; the
-#ENS terms forbid per-farm series): config.PUBLISH_MIN_RESTRICTED_ROWS overrides it
+#the fewest restricted units a published cell may be built from, in any published fleet (step 8; the
+#ENS terms forbid per-farm series): config.PUBLISH_MIN_RESTRICTED_SITES (before step 26
+#PUBLISH_MIN_RESTRICTED_ROWS) overrides it
 PUBLISH_MIN_ROWS = 3
 #columns with each row's place in published gridded output (add_publish_coordinates)
 PUBLISH_LAT, PUBLISH_LON = "Publish latitude", "Publish longitude"
+#column with each restricted row's site (restricted_sites), set by add_publish_coordinates
+PUBLISH_SITE = "Publish site"
+#what the k of published_cells counts (step 26): "sites" (restricted_sites: a farm or register site
+#counts once however many register rows it has) or "rows" (each register row; the rule of steps 8-25)
+PUBLISH_UNITS = ("rows", "sites")
+#register site keys that join farms into one site (restricted_sites): the ENS park number
+SITE_KEY_COL = "MaStR Lokation"
+SITE_KEY_PREFIXES = ("PARK:",)
 
 
 def publish_min_rows(k: int | None = None) -> int:
-    """k, else config.PUBLISH_MIN_RESTRICTED_ROWS, else PUBLISH_MIN_ROWS."""
+    """k, else config.PUBLISH_MIN_RESTRICTED_SITES, else config.PUBLISH_MIN_RESTRICTED_ROWS, else
+    PUBLISH_MIN_ROWS."""
     if k is not None:
         return int(k)
     try:
         import config
-        return int(getattr(config, "PUBLISH_MIN_RESTRICTED_ROWS", PUBLISH_MIN_ROWS))
+        return int(getattr(config, "PUBLISH_MIN_RESTRICTED_SITES",
+                           getattr(config, "PUBLISH_MIN_RESTRICTED_ROWS", PUBLISH_MIN_ROWS)))
     except ImportError:
         return PUBLISH_MIN_ROWS
+
+
+def publish_unit(unit: str | None = None) -> str:
+    """unit, else config.PUBLISH_RESTRICTED_UNIT, else "rows" (the rule before step 26)."""
+    if unit is None:
+        try:
+            import config
+            unit = getattr(config, "PUBLISH_RESTRICTED_UNIT", "rows")
+        except ImportError:
+            unit = "rows"
+    if unit not in PUBLISH_UNITS:
+        raise ValueError(f"unknown publish unit {unit!r} (one of {PUBLISH_UNITS})")
+    return unit
+
+
+def restricted_sites(df: pd.DataFrame, loaders: Mapping[str, FleetSource] | None = None,
+                     farm: pd.Series | np.ndarray | None = None) -> np.ndarray:
+    """Site label per row (object array; None for unrestricted rows): restricted rows joined by farm
+    (farm; default wind_farms.farm_groups for a wind table, each row alone otherwise) and by
+    register site key (SITE_KEY_COL with a SITE_KEY_PREFIXES prefix), whichever joins more, so that
+    one site is never counted twice where its register rows form separate farms of the model. The
+    label is the site's first farm label in sorted order."""
+    r = restricted_mask(df, loaders)
+    out = np.full(len(df), None, dtype=object)
+    if not r.any():
+        return out
+    if farm is None:
+        if "Installation Type" in df.columns:
+            import wind_farms
+            farm = wind_farms.farm_groups(df)
+        else:
+            farm = df[ID_COL].astype(str)
+    farm = np.asarray(farm, dtype=object).astype(str)
+    idx = np.flatnonzero(r)
+    labels = sorted(set(farm[idx]))
+    pos = {f: j for j, f in enumerate(labels)}
+    parent = list(range(len(labels)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    if SITE_KEY_COL in df.columns:
+        key = df[SITE_KEY_COL].to_numpy(dtype=object)
+        first: dict = {}
+        for i in idx:
+            kk = key[i]
+            if isinstance(kk, str) and kk.startswith(SITE_KEY_PREFIXES):
+                a = pos[farm[i]]
+                if kk in first:
+                    ra, rb = find(a), find(first[kk])
+                    if ra != rb:
+                        parent[max(ra, rb)] = min(ra, rb)
+                else:
+                    first[kk] = a
+    for i in idx:
+        out[i] = labels[find(pos[farm[i]])]
+    return out
+
+
+def publish_units(df: pd.DataFrame, unit: str | None = None,
+                  loaders: Mapping[str, FleetSource] | None = None) -> np.ndarray | None:
+    """Unit label per row for published_cells: None for "rows"; for "sites" the table's PUBLISH_SITE
+    column where it has one, else restricted_sites."""
+    if publish_unit(unit) == "rows":
+        return None
+    if PUBLISH_SITE in df.columns:
+        return df[PUBLISH_SITE].to_numpy(dtype=object)
+    return restricted_sites(df, loaders)
 
 
 def _box_centre(v: np.ndarray, cell_deg: float) -> np.ndarray:
@@ -561,8 +643,15 @@ class PublishCells:
 
 def published_cells(df: pd.DataFrame, cell_deg: float = PUBLISH_CELL_DEG, k: int | None = None,
                     states: list[np.ndarray] | None = None, zone_col: str | None = "Bidding zone",
-                    loaders: Mapping[str, FleetSource] | None = None) -> PublishCells:
+                    loaders: Mapping[str, FleetSource] | None = None, units: np.ndarray | None = None,
+                    start: tuple[np.ndarray, np.ndarray] | None = None) -> PublishCells:
     """Published coordinates for gridded output, with no cell built from fewer than k restricted rows.
+
+    units (step 26): a label per row; rows with one label count once (publish_units, restricted_sites;
+    None: every row counts, the rule of steps 8-25). Read "rows" below as units. start: (lat, lon)
+    where the restricted rows start, e.g. the published cells of an earlier rule, which are then
+    merged whole (default: the centre of their own box); the report's from_lat / from_lon are then
+    the start cells.
 
     Restricted rows (restricted_mask) start at the centre of their cell_deg box. states: boolean
     masks over df, one per published fleet (e.g. [wind_fleet.in_fleet_2025(df)]); default one state
@@ -584,8 +673,14 @@ def published_cells(df: pd.DataFrame, cell_deg: float = PUBLISH_CELL_DEG, k: int
     if states is None:
         states = [np.ones(len(df), dtype=bool)]
     S = np.column_stack([np.asarray(s, dtype=bool) for s in states])  # rows x states
-    iy = np.floor(lat / cell_deg).astype("float")
-    ix = np.floor(lon / cell_deg).astype("float")
+    unit = None if units is None else np.asarray(units, dtype=object)
+    slat, slon = lat, lon
+    if start is not None:
+        slat, slon = np.asarray(start[0], dtype=float), np.asarray(start[1], dtype=float)
+        if not (np.isfinite(slat[m]).all() and np.isfinite(slon[m]).all()):
+            raise ValueError("start coordinates missing for restricted rows")
+    iy = np.floor(slat / cell_deg).astype("float")
+    ix = np.floor(slon / cell_deg).astype("float")
     cell = {i: (int(iy[i]), int(ix[i])) for i in np.flatnonzero(m)}   # row -> (iy, ix) of its cell
     country = df["Country/Area"].astype(str).to_numpy() if "Country/Area" in df.columns else np.full(len(df), "")
     zone = (df[zone_col].astype(object).where(df[zone_col].notna(), "").astype(str).to_numpy()
@@ -596,14 +691,24 @@ def published_cells(df: pd.DataFrame, cell_deg: float = PUBLISH_CELL_DEG, k: int
     def centre(c):
         return (c[0] + 0.5) * cell_deg, (c[1] + 0.5) * cell_deg
 
+    def count(idx: list[int]) -> np.ndarray:
+        """Units per state among these rows."""
+        if unit is None:
+            return S[idx].sum(axis=0)
+        u = unit[idx]
+        return np.array([len(set(u[S[idx, j]])) for j in range(S.shape[1])])
+
+    def thin(n: np.ndarray) -> bool:
+        return bool(((n > 0) & (n < k)).any())
+
     def merge_group(rows: list[int]) -> bool:
         """Merge cells of these rows (in place in cell); False if the group cannot reach k."""
         while True:
             members: dict = {}
             for i in rows:
                 members.setdefault(cell[i], []).append(i)
-            counts = {c: S[idx].sum(axis=0) for c, idx in members.items()}
-            bad = [c for c, n in counts.items() if ((n > 0) & (n < k)).any()]
+            counts = {c: count(idx) for c, idx in members.items()}
+            bad = [c for c, n in counts.items() if thin(n)]
             if not bad:
                 return True
             if len(members) == 1:
@@ -613,7 +718,7 @@ def published_cells(df: pd.DataFrame, cell_deg: float = PUBLISH_CELL_DEG, k: int
             dlat, dlon = centre(d)
             others = sorted((c for c in members if c != d),
                             key=lambda c: (float(haversine_km(dlat, dlon, *centre(c))), c))
-            ok = [c for c in others if not (((counts[c] + counts[d]) > 0) & ((counts[c] + counts[d]) < k)).any()]
+            ok = [c for c in others if not thin(count(members[c] + members[d]))]
             target = ok[0] if ok else others[0]
             for i in members[d]:
                 cell[i] = target
@@ -633,7 +738,7 @@ def published_cells(df: pd.DataFrame, cell_deg: float = PUBLISH_CELL_DEG, k: int
     rep = []
     for i, c in cell.items():
         new_lat, new_lon = centre(c)
-        old_lat, old_lon = _box_centre(lat[i], cell_deg), _box_centre(lon[i], cell_deg)
+        old_lat, old_lon = _box_centre(slat[i], cell_deg), _box_centre(slon[i], cell_deg)
         if (int(iy[i]), int(ix[i])) != c:
             rep.append({"index": df.index[i], "group": f"{country[i]} {zone[i]} {bucket[i]}".replace("  ", " "),
                         "MW": mw[i], "from_lat": old_lat, "from_lon": old_lon, "to_lat": new_lat,
@@ -644,23 +749,34 @@ def published_cells(df: pd.DataFrame, cell_deg: float = PUBLISH_CELL_DEG, k: int
 
 def add_publish_coordinates(df: pd.DataFrame, states: list[np.ndarray] | None = None, k: int | None = None,
                             zone_col: str | None = "Bidding zone", cell_deg: float = PUBLISH_CELL_DEG,
-                            loaders: Mapping[str, FleetSource] | None = None, verbose: bool = True) -> pd.DataFrame:
+                            loaders: Mapping[str, FleetSource] | None = None, verbose: bool = True,
+                            unit: str | None = None) -> pd.DataFrame:
     """Set PUBLISH_LAT / PUBLISH_LON (in place; published_cells) and return df. Computed once for
-    the whole table, so every month and area writes a row to the same cell."""
-    pc = published_cells(df, cell_deg, k, states, zone_col, loaders)
+    the whole table, so every month and area writes a row to the same cell. unit: what k counts
+    (publish_unit; config.PUBLISH_RESTRICTED_UNIT); with "sites" PUBLISH_SITE holds each restricted
+    row's site, which restricted_cell_counts then counts."""
+    unit = publish_unit(unit)
+    units = None
+    if unit == "sites":
+        units = restricted_sites(df, loaders)
+        df[PUBLISH_SITE] = units
+    elif PUBLISH_SITE in df.columns:
+        df.drop(columns=PUBLISH_SITE, inplace=True)
+    pc = published_cells(df, cell_deg, k, states, zone_col, loaders, units=units)
     df[PUBLISH_LAT] = pc.lat
     df[PUBLISH_LON] = pc.lon
     if verbose and len(pc.report):
         r = pc.report
         print(f"published grid: {len(r)} restricted rows ({r['MW'].sum():.1f} MW) of "
               f"{r.groupby(['from_lat', 'from_lon']).ngroups} cells with fewer than {publish_min_rows(k)} "
-              f"merged into nearby cells (largest move {r['km'].max():.1f} km)", flush=True)
+              f"restricted {unit} merged into nearby cells (largest move {r['km'].max():.1f} km)", flush=True)
     return df
 
 
 def restricted_cell_counts(df: pd.DataFrame, cell_y: str, cell_x: str, mask: np.ndarray | None = None,
                            loaders: Mapping[str, FleetSource] | None = None) -> pd.Series:
-    """Number of restricted rows (within mask) per published grid cell and installation bucket."""
+    """Number of restricted units (within mask) per published grid cell and installation bucket:
+    sites where the table has PUBLISH_SITE (add_publish_coordinates with unit "sites"), else rows."""
     r = restricted_mask(df, loaders)
     if mask is not None:
         r = r & np.asarray(mask, dtype=bool)   # not &=: restricted_mask may return a read-only view
@@ -668,7 +784,10 @@ def restricted_cell_counts(df: pd.DataFrame, cell_y: str, cell_x: str, mask: np.
         return pd.Series(dtype=int)
     sub = df[r]
     b = _buckets(sub, WIND if "Installation Type" in sub.columns else PV)
-    return pd.Series(1, index=sub.index).groupby([sub[cell_y].to_numpy(), sub[cell_x].to_numpy(), b]).sum()
+    keys = [sub[cell_y].to_numpy(), sub[cell_x].to_numpy(), b]
+    if PUBLISH_SITE in sub.columns:
+        return pd.Series(sub[PUBLISH_SITE].astype(str).to_numpy(), index=sub.index).groupby(keys).nunique()
+    return pd.Series(1, index=sub.index).groupby(keys).sum()
 
 
 def published_coordinates(df: pd.DataFrame, cell_deg: float = PUBLISH_CELL_DEG,

@@ -28,6 +28,32 @@ def _read(path):
     return pd.read_csv(path, keep_default_na=False, dtype=str)
 
 
+def test_archive_holds_the_grid_under_its_name(tmp_path, monkeypatch):
+    """Step 24: the grid file in the yearly zip is {year}_grid_uncalibrated.nc (up to 1.2.0
+    {year}_per_farm_uncalibrated.nc); the zip holds the three files and nothing else."""
+    import zipfile
+
+    def write(_inputs, out, **_kw):
+        Path(out).write_text(Path(out).name, encoding="utf-8")
+
+    monkeypatch.setattr(bra, "release_inputs", lambda root, year: (["s"], ["g"], ["f"]))
+    monkeypatch.setattr(bra, "check_wind_split", lambda series, factors: [])
+    monkeypatch.setattr(bra, "restricted_merge", lambda root, grids, merge_root=None: None)   # step 26
+    monkeypatch.setattr(bra, "check_restricted_series", lambda root, series: [])
+    for name in ("combine_netcdf", "combine_grids", "combine_csv"):
+        monkeypatch.setattr(bra, name, write)
+    out = tmp_path / "out"
+    out.mkdir()
+    year, _, _ = bra.build_year((2015, tmp_path, out, "9.9.9", tmp_path))
+    with zipfile.ZipFile(out / "CERFRES_Europe_hourly_2015_v9.9.9.zip") as zf:
+        names = sorted(zf.namelist())
+        assert zf.read("2015_grid_uncalibrated.nc") == b"2015_grid_uncalibrated.nc"
+    assert year == 2015
+    assert names == ["2015_correction_factors_uncalibrated.csv", "2015_country_aggregated_uncalibrated.nc",
+                     "2015_grid_uncalibrated.nc"]
+    assert not any("per_farm" in n for n in names)
+
+
 def _full_tables():
     paths = official_tables.full_paths()
     if paths is None:

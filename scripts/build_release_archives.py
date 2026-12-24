@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Combine a dataset's monthly files into one zip per year, and copy the release's data files.
 
-Each zip holds the year's country series, grid and correction factors. Existing zips are skipped,
+Each zip holds the year's country series, grid and correction factors (ARCHIVE_MEMBERS). Existing zips are skipped,
 so an interrupted run can be restarted. Step 18: the country series must hold
 wind_power_mw_onshore / wind_power_mw_offshore and the factor files the separate onshore and
 offshore wind factors (check_wind_split; --allow-no-split builds without them). The repository files in RELEASE_DATA_FILES (the official
@@ -9,6 +9,12 @@ capacity tables and their README, from release 1.3.0; from step 19 also the ENTS
 and the invalid-observation list) and the root's factor QA table (qa/factor_qa_annual.csv, which must
 have the coverage columns; --qa-table) are copied next to the zips, and every file is listed in
 MD5SUMS.txt; scripts/publish_zenodo.py uploads the whole folder.
+
+Step 25: the yearly grid file's variables say that they hold the fixed 2025 fleet
+(FIXED_GRID_DESCRIPTIONS). With --asbuilt-grid, a second zip per year holds the as-built grid
+(ASBUILT_ARCHIVE, one file ASBUILT_MEMBER; scripts/build_asbuilt_grid.py). Every month must be labelled as
+built, come from one build and have passed its checks. Internal folders (INTERNAL_FOLDERS: per-farm
+series, the as-built grid's fleet table) never enter a zip.
 
 The tables are copied from data/, which holds the filtered tables (rows with Redistributable = yes
 only; step 9): one path. A "no" row in data/ stops the build, and so does any value of a withheld
@@ -20,6 +26,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import json
 import os
 import shutil
 import sys
@@ -245,12 +252,51 @@ def read_time_in_common_units(files: list[Path]) -> list[np.ndarray]:
     return parts
 
 
-def combine_grids(files: list[Path], output: Path) -> None:
+FIXED_GRID_DESCRIPTIONS = {
+    # step 25: the run's monthly files (weather_energy_monthly.py, unchanged while the run goes on) call
+    # pv_power_mw "As-built utility solar power ..." and the wind "Onshore/Offshore wind power only";
+    # every variable of this grid holds the fixed 2025 fleet, so the yearly file says so.
+    "pv_power_mw": "Utility solar power (PV and solar thermal) of the geolocated farms of the fixed 2025 fleet, "
+                   "uncalibrated",
+    "wind_power_mw_onshore": "Onshore wind power of the fixed 2025 fleet, uncalibrated",
+    "wind_power_mw_offshore": "Offshore wind power of the fixed 2025 fleet, uncalibrated",
+}
+
+
+def _move_cells(arr: np.ndarray, moves: list[tuple[int, int, int, int]]) -> np.ndarray:
+    """arr (time, y, x) with each (from y, from x, to y, to x) cell's values added to the target cell
+    and the source set to 0. Sources are distinct and never targets (build_asbuilt_grid.merge_map)."""
+    if not moves:
+        return arr
+    arr = np.array(arr, copy=True)
+    fy, fx, ty, tx = (np.array(v, dtype=np.int64) for v in zip(*moves))
+    vals = arr[:, fy, fx].copy()
+    arr[:, fy, fx] = 0
+    for j in range(len(fy)):
+        arr[:, ty[j], tx[j]] += vals[:, j]
+    return arr
+
+
+def combine_grids(files: list[Path], output: Path, descriptions: dict[str, str] | None = None,
+                  global_attrs: dict[str, str] | None = None, moves: list[dict] | None = None) -> None:
     """Join monthly grids into one file with a uniform chunk layout.
 
     Time chunks differ between months of different length, so values are read and recompressed
     in 24-hour slabs. Every month has a whole number of days, so slabs match the output chunks.
+    The variables keep the first month's attributes. descriptions ({variable: text}) replaces their
+    description, and global_attrs are set on the file (monthly global attributes are not copied).
+    moves (step 26, restricted_merge): [{"variable", "from", "to"}] flat cells; each source cell's
+    value moves whole to its target in that wind variable, so every zone, type and hour keeps its sum.
     """
+    by_var: dict[str, list] = {}
+    if moves:
+        with h5py.File(files[0], "r") as first:
+            nx = first[rdg.DISTRIBUTED_VARIABLE].shape[2]
+        for mv in moves:
+            if mv["variable"] not in MERGE_VARIABLES:
+                raise ValueError(f"restricted merge of {mv['variable']}: only {MERGE_VARIABLES}")
+            by_var.setdefault(mv["variable"], []).append(
+                (mv["from"] // nx, mv["from"] % nx, mv["to"] // nx, mv["to"] % nx))
     time_parts = read_time_in_common_units(files)
     time_values = np.concatenate(time_parts)
     if not np.all(np.diff(time_values) > 0):
@@ -264,6 +310,12 @@ def combine_grids(files: list[Path], output: Path) -> None:
             complevel=first[rdg.DISTRIBUTED_VARIABLE].compression_opts,
             time_values=time_values,
         )
+    if descriptions or global_attrs:
+        with netCDF4.Dataset(output, "r+") as ds:
+            for name, text in (descriptions or {}).items():
+                ds.variables[name].setncattr("description", text)
+            if global_attrs:
+                ds.setncatts(dict(global_attrs))
     variables = (*rdg.COPIED_VARIABLES, rdg.DISTRIBUTED_VARIABLE)
     with h5py.File(output, "r+") as dst:
         offset = 0
@@ -272,8 +324,65 @@ def combine_grids(files: list[Path], output: Path) -> None:
                 for name in variables:
                     for start in range(0, len(part), rdg.SLAB_HOURS):
                         stop = start + rdg.SLAB_HOURS
-                        dst[name][offset + start : offset + stop] = src[name][start:stop]
+                        slab = src[name][start:stop]
+                        if name in by_var:
+                            slab = _move_cells(slab, by_var[name])
+                        dst[name][offset + start : offset + stop] = slab
             offset += len(part)
+
+
+# Step 26: the runs up to the 1.3.0 production run built the published cells of restricted sources from
+# register rows; a cell must hold at least k restricted sites. build_asbuilt_grid.py `inputs` writes the
+# map (internal) that merges each thinner cell whole into the nearest one of its zone and type;
+# build_year applies it to the wind variables of the yearly grid and refuses a year without it.
+MERGE_FILE = Path("asbuilt-grid-internal") / "restricted_merge.json"
+MERGE_VARIABLES = ("wind_power_mw_onshore", "wind_power_mw_offshore")
+MERGE_ATTR = "restricted_cells_rule"
+
+
+def _settings_unit(attrs: dict) -> str:
+    raw = attrs.get("cerfres_settings")
+    if not raw:
+        return "rows"
+    return json.loads(raw).get("publish_restricted_unit", "rows")
+
+
+def restricted_merge(root: Path, grids: list[Path], merge_root: Path | None = None) -> dict | None:
+    """The merge map for the year's fixed grids (MERGE_FILE under merge_root, default root): None if
+    the run counted sites already. Raises ValueError if the map is missing, or was made from another
+    fleet table (register snapshots), grid or unit, or if the months disagree."""
+    import build_asbuilt_grid as bag
+
+    units = set()
+    snaps = set()
+    for g in grids:
+        a = _file_attrs(g)
+        units.add(_settings_unit(a))
+        snaps.add(a.get("cerfres_snapshots", ""))
+    if len(units) != 1 or len(snaps) != 1:
+        raise ValueError(f"{grids[0].parent}: months of different runs (publish unit {sorted(units)})")
+    unit = units.pop()
+    if unit == "sites":
+        return None
+    path = (merge_root or root) / MERGE_FILE
+    if not path.is_file():
+        raise ValueError(f"{grids[0].parent}: the published cells count register rows ({unit}) and the "
+                         f"restricted merge is missing ({path}; build_asbuilt_grid.py inputs)")
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    probs = []
+    if doc.get("unit_run") != unit or doc.get("unit") != "sites":
+        probs.append(f"unit {doc.get('unit_run')} -> {doc.get('unit')}, the grids count {unit}")
+    found = json.loads(snaps.pop() or "{}")
+    a = {k: v for k, v in doc.get("snapshots", {}).items() if k not in bag.SNAPSHOT_KEYS_IGNORED}
+    b = {k: v for k, v in found.items() if k not in bag.SNAPSHOT_KEYS_IGNORED}
+    if a != b:
+        probs.append("register snapshots differ from the grids'")
+    with h5py.File(grids[0], "r") as f:
+        if bag.grid_digest(f["latitude"][()], f["longitude"][()]) != doc.get("grid_digest"):
+            probs.append("grid coordinates differ")
+    if probs:
+        raise ValueError(f"{path}: not the merge of these grids: " + "; ".join(probs))
+    return doc
 
 
 def combine_csv(files: list[Path], output: Path) -> None:
@@ -293,11 +402,24 @@ def combine_csv(files: list[Path], output: Path) -> None:
 
 
 # Folders of a run root that are never released (step 13): the per-farm wind series hold
-# register-derived per-farm values, ENS (Denmark) among them, that may not be redistributed.
-INTERNAL_FOLDERS = ("per-farm-series",)
+# register-derived per-farm values, ENS (Denmark) among them, that may not be redistributed. Step 25:
+# also the as-built grid's fleet table, area cells and checks (scripts/build_asbuilt_grid.py).
+INTERNAL_FOLDERS = ("per-farm-series", "asbuilt-grid-internal")
 # file names of the internal series: per-farm wind and (step 13 addendum) per-row utility PV
 INTERNAL_NAMES = ("_wind_farms", "_pv_farms")
-RELEASED_FOLDERS = ("country-aggregated-production", "per-farm-production", "correction_factors")
+# step 26: the released country series are the adjusted ones (scripts/adjust_restricted_series.py); the
+# model's series in country-aggregated-production/ are not released
+RELEASED_FOLDERS = ("country-aggregated-production-adjusted", "per-farm-production", "correction_factors")
+# written by regenerate_factors.py into the factor folder: the factors come from the adjusted series
+FACTORS_MANIFEST = "FACTORS_SOURCE.json"
+# Names of the files in each yearly zip: country series, grid, factors. Step 24: the grid (the 5.5 km
+# grid of the fixed 2025 fleet, built from per-farm-production/) was {year}_per_farm_uncalibrated.nc up
+# to 1.2.0; it never held series of individual farms, so it is now {year}_grid_uncalibrated.nc.
+ARCHIVE_MEMBERS = (
+    "{year}_country_aggregated_uncalibrated.nc",
+    "{year}_grid_uncalibrated.nc",
+    "{year}_correction_factors_uncalibrated.csv",
+)
 
 
 def release_inputs(root: Path, year: int) -> tuple[list[Path], list[Path], list[Path]]:
@@ -306,12 +428,96 @@ def release_inputs(root: Path, year: int) -> tuple[list[Path], list[Path], list[
     series = monthly_files(root / RELEASED_FOLDERS[0] / str(year), "_pv_wind_country_timeseries.nc")
     grids = monthly_files(root / RELEASED_FOLDERS[1] / str(year), "_pv_wind_grid.nc")
     factors = monthly_files(root / RELEASED_FOLDERS[2] / str(year), "_pv_wind_country_factors.csv")
-    internal = [Path(os.path.realpath(root / d)) for d in INTERNAL_FOLDERS]
-    for f in (*series, *grids, *factors):
-        real = Path(os.path.realpath(f))
-        if any(d == real or d in real.parents for d in internal) or any(s in f.name for s in INTERNAL_NAMES):
-            raise ValueError(f"{f} is internal (per-farm series) and must not be released")
+    refuse_internal(root, (*series, *grids, *factors))
     return series, grids, factors
+
+
+def check_restricted_series(root: Path, series: list[Path]) -> list[str]:
+    """Problems (empty: none) with the series and factors of a release (step 26): the series must be
+    the adjusted ones with no held case, and the factor folder must say it was computed from them."""
+    import adjust_restricted_series as ars
+    probs = ars.check_adjusted(root, series)
+    manifest = root / RELEASED_FOLDERS[2] / FACTORS_MANIFEST
+    if not manifest.is_file():
+        probs.append(f"{manifest}: missing (regenerate_factors.py from a scan of the adjusted series)")
+    elif not json.loads(manifest.read_text(encoding="utf-8")).get("series_adjusted"):
+        probs.append(f"{manifest}: factors not computed from the adjusted series")
+    return probs
+
+
+def refuse_internal(root: Path, files) -> None:
+    """Raises ValueError if one of files lies in an internal folder of root (INTERNAL_FOLDERS) or has
+    an internal name (INTERNAL_NAMES), however it got there."""
+    internal = [Path(os.path.realpath(root / d)) for d in INTERNAL_FOLDERS]
+    for f in files:
+        real = Path(os.path.realpath(f))
+        if any(d == real or d in real.parents for d in internal) or any(s in Path(f).name for s in INTERNAL_NAMES):
+            raise ValueError(f"{f} is internal (per-farm series) and must not be released")
+
+
+# Step 25: the as-built grid (scripts/build_asbuilt_grid.py), one zip per year with one file, built on
+# request (--asbuilt-grid) from ASBUILT_ROOT/asbuilt-grid/{year}/{mm}_{year}_asbuilt_grid.nc. Every month
+# must have passed its checks (asbuilt-grid-internal/checks, read only) and come from the same build.
+ASBUILT_FOLDER = "asbuilt-grid"
+ASBUILT_SUFFIX = "_asbuilt_grid.nc"
+ASBUILT_ARCHIVE = "CERFRES_Europe_hourly_asbuilt_grid_{year}_v{version}.zip"
+ASBUILT_MEMBER = "{year}_asbuilt_grid_uncalibrated.nc"
+ASBUILT_FLEET = "as-built fleet of the month"
+ASBUILT_SAME_ATTRS = ("fleet", "asbuilt_grid_method", "asbuilt_grid_wind_placement", "asbuilt_grid_restricted_rule",
+                      "asbuilt_grid_builder_commit", "cerfres_git_commit", "wind_other_losses_factor")
+MONTH_ATTRS = ("month_number", "asbuilt_grid_inputs")
+
+
+def _file_attrs(path: Path) -> dict[str, str]:
+    with h5py.File(path, "r") as f:
+        return {k: (v.decode("utf-8") if isinstance(v, bytes) else str(v)) for k, v in f.attrs.items()
+                if not k.startswith("_")}
+
+
+def asbuilt_inputs(root: Path, year: int) -> list[Path]:
+    """The year's 12 monthly as-built grids; raises ValueError if one is internal, lacks the as-built
+    label, differs from the others in its build, or did not pass its checks."""
+    import build_asbuilt_grid as bag
+
+    files = monthly_files(root / ASBUILT_FOLDER / str(year), ASBUILT_SUFFIX)
+    refuse_internal(root, files)
+    probs = []
+    first = None
+    for f in files:
+        attrs = _file_attrs(f)
+        if attrs.get("fleet") != ASBUILT_FLEET:
+            probs.append(f"{f.name}: not an as-built grid (fleet = {attrs.get('fleet')!r})")
+        same = {k: attrs.get(k) for k in ASBUILT_SAME_ATTRS}
+        if first is None:
+            first = same
+        elif same != first:
+            probs.append(f"{f.name}: built otherwise than {files[0].name}: "
+                         f"{sorted(k for k in same if same[k] != first[k])}")
+        month = int(f.name[:2])
+        check = bag.checks_path(root, year, month)
+        if not check.is_file() or not json.loads(check.read_text(encoding="utf-8")).get("checks", {}).get("pass"):
+            probs.append(f"{f.name}: no passed check ({check.name})")
+    if probs:
+        raise ValueError(f"{year}: as-built grid not releasable: " + "; ".join(probs[:5]))
+    return files
+
+
+def build_asbuilt_year(task: tuple) -> tuple[int, str, int]:
+    year, root, out_dir, version, tmp_root = task
+    archive = out_dir / ASBUILT_ARCHIVE.format(year=year, version=version)
+    if not archive.exists():
+        files = asbuilt_inputs(root, year)
+        attrs = {k: v for k, v in _file_attrs(files[0]).items() if k not in MONTH_ATTRS}
+        attrs["year"] = str(year)
+        with tempfile.TemporaryDirectory(prefix=f"cerfres_asbuilt_{year}_", dir=tmp_root) as tmp:
+            grid_out = Path(tmp) / ASBUILT_MEMBER.format(year=year)
+            combine_grids(files, grid_out, global_attrs=attrs)
+            tmp_archive = Path(tmp) / archive.name
+            with zipfile.ZipFile(tmp_archive, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
+                zf.write(grid_out, arcname=grid_out.name)
+            shutil.move(str(tmp_archive), archive)
+    print(f"{archive.name} {archive.stat().st_size / 1e9:.2f} GB", flush=True)
+    return year, md5_of(archive), archive.stat().st_size
 
 
 SPLIT_SERIES_VARIABLES = ("wind_power_mw_onshore", "wind_power_mw_offshore")
@@ -337,9 +543,19 @@ def check_wind_split(series: list[Path], factors: list[Path]) -> list[str]:
     return probs
 
 
+def grid_attrs_for(merge: dict | None) -> dict[str, str]:
+    """Global attributes of the yearly fixed grid: the published-cell rule of restricted sources."""
+    import build_asbuilt_grid as bag
+    import fleet_sources
+    if merge is None:
+        return {MERGE_ATTR: bag.MERGE_RULE.format(k=fleet_sources.publish_min_rows()) + "; applied in the run"}
+    return {MERGE_ATTR: merge["rule"] + "; the run's cells were merged to it when this yearly file was made"}
+
+
 def build_year(task: tuple) -> tuple[int, str, int]:
     year, root, out_dir, version, tmp_root, *rest = task
     require_split = rest[0] if rest else True
+    merge_root = rest[1] if len(rest) > 1 else None
     archive = out_dir / f"CERFRES_Europe_hourly_{year}_v{version}.zip"
     if not archive.exists():
         series, grids, factors = release_inputs(root, year)
@@ -348,14 +564,17 @@ def build_year(task: tuple) -> tuple[int, str, int]:
             if probs:
                 raise ValueError(f"{year}: no separate onshore/offshore wind (--allow-no-split to build "
                                  f"without): {probs[:3]} ({len(probs)} files)")
+        merge = restricted_merge(root, grids, merge_root)
+        probs = check_restricted_series(root, series)
+        if probs:
+            raise ValueError(f"{year}: series not releasable: " + "; ".join(probs[:3]))
 
         with tempfile.TemporaryDirectory(prefix=f"cerfres_{year}_", dir=tmp_root) as tmp:
             tmp_dir = Path(tmp)
-            series_out = tmp_dir / f"{year}_country_aggregated_uncalibrated.nc"
-            grid_out = tmp_dir / f"{year}_per_farm_uncalibrated.nc"
-            factors_out = tmp_dir / f"{year}_correction_factors_uncalibrated.csv"
+            series_out, grid_out, factors_out = (tmp_dir / name.format(year=year) for name in ARCHIVE_MEMBERS)
             combine_netcdf(series, series_out)
-            combine_grids(grids, grid_out)
+            combine_grids(grids, grid_out, descriptions=FIXED_GRID_DESCRIPTIONS, global_attrs=grid_attrs_for(merge),
+                          moves=None if merge is None else merge["moves"])
             combine_csv(factors, factors_out)
 
             tmp_archive = tmp_dir / archive.name
@@ -380,6 +599,10 @@ def main() -> None:
                         help="build without the separate onshore/offshore wind (series and factors before step 18)")
     parser.add_argument("--qa-table", type=Path, default=None,
                         help=f"the factor QA table to release (default: ROOT/{QA_TABLE}; step 19)")
+    parser.add_argument("--asbuilt-grid", action="store_true",
+                        help="also build the as-built grid zips (step 25; scripts/build_asbuilt_grid.py)")
+    parser.add_argument("--asbuilt-root", type=Path, default=None,
+                        help=f"root holding {ASBUILT_FOLDER}/ (default: --root)")
     args = parser.parse_args()
 
     full_tables = default_full_tables()   # before the zips: the release check needs them
@@ -391,15 +614,26 @@ def main() -> None:
     tmp_root = args.tmp or args.out
     tmp_root.mkdir(parents=True, exist_ok=True)
     tasks = [(year, args.root, args.out, args.version, tmp_root, not args.allow_no_split) for year in args.years]
+    asbuilt = []
+    if args.asbuilt_grid:   # refused before any zip is built if a month is missing or not checked
+        for year in args.years:
+            if not (args.out / ASBUILT_ARCHIVE.format(year=year, version=args.version)).exists():
+                asbuilt_inputs(args.asbuilt_root or args.root, year)
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         results = list(pool.map(build_year, tasks))
+        if args.asbuilt_grid:
+            asbuilt = list(pool.map(build_asbuilt_year, [(year, args.asbuilt_root or args.root, args.out,
+                                                          args.version, tmp_root) for year in args.years]))
 
     data = copy_release_data(args.out, full_tables=full_tables, extra=[qa_table])
     with (args.out / "MD5SUMS.txt").open("w", encoding="utf-8") as fout:
         for year, md5, _ in sorted(results):
             fout.write(f"{md5}  CERFRES_Europe_hourly_{year}_v{args.version}.zip\n")
+        for year, md5, _ in sorted(asbuilt):
+            fout.write(f"{md5}  {ASBUILT_ARCHIVE.format(year=year, version=args.version)}\n")
         for name, md5, _ in data:
             fout.write(f"{md5}  {name}\n")
+    results = results + asbuilt
     print(f"Total: {sum(size for _, _, size in results) / 1e9:.1f} GB in {len(results)} zips; "
           f"data files: {', '.join(name for name, _, _ in data)}", flush=True)
 

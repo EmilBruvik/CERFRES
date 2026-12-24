@@ -234,14 +234,39 @@ def scan_month(task: tuple[Path, int, int]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+# step 26: the scan says whether it read the adjusted series (adjust_restricted_series.py); the
+# released factors must come from them (regenerate_factors.py reads this sidecar)
+SCAN_META_SUFFIX = ".meta.json"
+
+
+def series_adjusted(series_root: Path, tasks) -> bool:
+    """True if every series file of the scan carries the adjustment attribute."""
+    import h5py
+    import adjust_restricted_series as ars
+    for root, year, month in tasks:
+        path = root / str(year) / f"{month:02d}_{year}_pv_wind_country_timeseries.nc"
+        with h5py.File(path, "r") as f:
+            if ars.ATTR not in f.attrs:
+                return False
+    return True
+
+
 def run_scan(args: argparse.Namespace) -> None:
+    import json
     tasks = [(args.series_root, year, month) for year in range(args.years[0], args.years[1] + 1)
              for month in range(1, 13)]
+    adjusted = series_adjusted(args.series_root, tasks)
+    if not adjusted and not args.allow_unadjusted:
+        raise SystemExit(f"{args.series_root}: not the adjusted series (adjust_restricted_series.py); "
+                         "--allow-unadjusted to scan the model's series (validation only, not for a release)")
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         frames = list(pool.map(scan_month, tasks))
     table = pd.concat(frames, ignore_index=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(args.out, index=False)
+    meta = {"series_root": str(args.series_root), "series_adjusted": adjusted,
+            "years": [int(args.years[0]), int(args.years[1])]}
+    Path(str(args.out) + SCAN_META_SUFFIX).write_text(json.dumps(meta, indent=1), encoding="utf-8")
     print(f"Wrote {len(table)} rows to {args.out}", flush=True)
 
 
@@ -516,6 +541,8 @@ def main() -> None:
     scan.add_argument("--out", type=Path, required=True)
     scan.add_argument("--workers", type=int, default=4)
     scan.add_argument("--years", type=int, nargs=2, default=(YEARS[0], YEARS[-1]), metavar=("FIRST", "LAST"))
+    scan.add_argument("--allow-unadjusted", action="store_true",
+                      help="scan series without the step-26 adjustment (validation; not for a release)")
     scan.set_defaults(func=run_scan)
 
     annual = sub.add_parser("annual")

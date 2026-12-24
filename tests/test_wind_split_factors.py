@@ -141,7 +141,8 @@ def test_split_factor_rows_and_fallback(tmp_path, one_month_history):
 
 def test_regenerate_main_end_to_end(tmp_path, monkeypatch):
     """The CLI on a two-area set of every month 1995-2025: split columns written, the combined wind of
-    the observed period from the scan, PV kept, fallback rows recomputed."""
+    and the PV of the observed period from the scan (PV of a month without a fleet kept), fallback rows
+    recomputed; --keep-run-pv keeps the run's PV."""
     import regenerate_factors as rf
     areas = ["A", "B"]
     src, prev = tmp_path / "src", tmp_path / "prev"
@@ -156,20 +157,24 @@ def test_regenerate_main_end_to_end(tmp_path, monkeypatch):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 f.to_csv(p, index=False)
             for a in areas:
-                scan += [(a, "PV", y, m, 10, 10, 9 if obs else np.nan, 0.9 if obs else np.nan, 300),
+                pv_mwh = 0 if (a, y, m) == ("A", 2015, 1) else 10
+                scan += [(a, "PV", y, m, pv_mwh, 10, 9 if obs else np.nan, 0.93 if obs else np.nan, 300),
                          (a, "Wind", y, m, 10, 10, 8 if obs else np.nan, 0.81 if obs else np.nan, 300),
                          (a, ON, y, m, 6, np.nan, 5 if obs else np.nan, 0.7 if obs else np.nan, 300),
                          (a, OFF, y, m, 4 if a == "A" else 0, np.nan, 3 if obs else np.nan, 1.0 if obs else np.nan,
                           300 if a == "A" else 0)]
     sc = tmp_path / "scan.csv"
     _scan(scan).to_csv(sc, index=False)
+    Path(str(sc) + ".meta.json").write_text('{"series_adjusted": true}', encoding="utf-8")   # step 26
     out = tmp_path / "out"
     monkeypatch.setattr(sys, "argv", ["x", "--source", str(src), "--source-layout", "release", "--previous", str(prev),
                                       "--scan", str(sc), "--out", str(out), "--changes", str(tmp_path / "ch.csv")])
     rf.main()
     f16 = pd.read_csv(fh.factor_file_path(out, 2016, 3)).set_index("Area")
     assert list(f16.reset_index().columns) == fh.RELEASE_FACTOR_FILE_COLUMNS
-    assert f16.loc["A", "Wind_Factor"] == pytest.approx(0.81) and f16.loc["A", "PV_Factor"] == pytest.approx(0.9)
+    assert f16.loc["A", "Wind_Factor"] == pytest.approx(0.81) and f16.loc["A", "PV_Factor"] == pytest.approx(0.93)
+    f15 = pd.read_csv(fh.factor_file_path(out, 2015, 1)).set_index("Area")
+    assert f15.loc["A", "PV_Factor"] == pytest.approx(0.9) and f15.loc["A", "PV_Status"] == fh.STATUS_NO_MODELLED_FLEET
     assert f16.loc["A", "Wind_Offshore_Factor"] == pytest.approx(1.0)
     assert f16.loc["B", "Wind_Offshore_Status"] == fh.STATUS_NO_MODELLED_FLEET
     assert f16.loc["A", "Wind_Onshore_Factor"] == pytest.approx(0.7)
@@ -178,6 +183,12 @@ def test_regenerate_main_end_to_end(tmp_path, monkeypatch):
     assert f00.loc["A", "Wind_Onshore_Factor"] == pytest.approx(0.7)
     assert f00.loc["A", "Wind_Factor"] == pytest.approx(0.81)
     assert f00.loc["B", "Wind_Offshore_Status"] == fh.STATUS_NO_MODELLED_FLEET
+    assert f00.loc["B", "PV_Factor"] == pytest.approx(0.93)
+    monkeypatch.setattr(sys, "argv", sys.argv[:-4] + ["--out", str(tmp_path / "out2"), "--changes",
+                                                      str(tmp_path / "ch2.csv"), "--keep-run-pv"])
+    rf.main()
+    kept = pd.read_csv(fh.factor_file_path(tmp_path / "out2", 2016, 3)).set_index("Area")
+    assert kept.loc["A", "PV_Factor"] == pytest.approx(0.9) and kept.loc["A", "Wind_Factor"] == pytest.approx(0.81)
 
 
 def test_uk_after_may_2021_is_a_fallback_month(one_month_history):

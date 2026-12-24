@@ -176,9 +176,10 @@ BIDDING_ZONE_COL = "Bidding zone"
 #grid cell a farm's power is written to in the published gridded output: its own cell (y_idx,
 #x_idx), except rows of sources that may not be redistributed (fleet_sources.published_cells: the
 #cell at the centre of their 0.25 degree box, where a box with fewer than
-#config.PUBLISH_MIN_RESTRICTED_ROWS of them in the published fleet is merged into the nearest box of
-#the same country, zone and bucket that has enough; step 8). The power itself is modelled at the own
-#cell. load_wind_tracker / load_pv_tracker set the published coordinates once for the whole table.
+#config.PUBLISH_MIN_RESTRICTED_SITES of them in the published fleet is merged into the nearest box of
+#the same country, zone and bucket that has enough; step 8; step 26: counted in sites,
+#config.PUBLISH_RESTRICTED_UNIT). The power itself is modelled at the own cell. load_wind_tracker /
+#load_pv_tracker set the published coordinates once for the whole table.
 GRID_Y, GRID_X = "grid_y_idx", "grid_x_idx"
 
 
@@ -187,7 +188,8 @@ def add_grid_cells(df_country: pd.DataFrame, indexer, fleet_mask: np.ndarray | N
 
     fleet_mask: the rows of the published (2025) fleet. Where the table has no published coordinates
     (fleet_sources.PUBLISH_LAT), they are computed here for these rows with that one state. Raises
-    ValueError if a published cell would then hold 1 to k-1 restricted rows of the fleet."""
+    ValueError if a published cell would then hold 1 to k-1 restricted units (sites or rows,
+    config.PUBLISH_RESTRICTED_UNIT) of the fleet."""
     restricted = fleet_sources.restricted_mask(df_country)
     df_country[GRID_Y] = df_country["y_idx"]
     df_country[GRID_X] = df_country["x_idx"]
@@ -195,6 +197,9 @@ def add_grid_cells(df_country: pd.DataFrame, indexer, fleet_mask: np.ndarray | N
         if fleet_sources.PUBLISH_LAT not in df_country.columns:
             states = None if fleet_mask is None else [np.asarray(fleet_mask, dtype=bool)]
             fleet_sources.add_publish_coordinates(df_country, states=states, zone_col=BIDDING_ZONE_COL, verbose=False)
+        unit = fleet_sources.publish_unit()
+        if unit == "sites" and fleet_sources.PUBLISH_SITE not in df_country.columns:
+            df_country[fleet_sources.PUBLISH_SITE] = fleet_sources.restricted_sites(df_country)
         lat, lon = fleet_sources.published_coordinates(df_country)
         gy, gx = indexer.map_points(lat[restricted], lon[restricted])
         df_country.loc[restricted, GRID_Y] = gy
@@ -203,7 +208,7 @@ def add_grid_cells(df_country: pd.DataFrame, indexer, fleet_mask: np.ndarray | N
         counts = fleet_sources.restricted_cell_counts(df_country, GRID_Y, GRID_X, fleet_mask)
         thin = counts[(counts > 0) & (counts < k)]
         if len(thin):
-            raise ValueError(f"{len(thin)} published grid cells would hold fewer than {k} restricted rows "
+            raise ValueError(f"{len(thin)} published grid cells would hold fewer than {k} restricted {unit} "
                              f"(e.g. cell {thin.index[0]}: {int(thin.iloc[0])})")
     return df_country
 

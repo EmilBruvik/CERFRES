@@ -22,8 +22,10 @@ SOLAR_POPULATION_DIR          = DATA_ROOT / "Solar_data" / "population_distribut
 WIND_TRACKER_CSV       = DATA_ROOT / "Wind_data" / "Global-Wind-Power-Tracker-February-2026.csv"
 WIND_TRACKER_BELOW_CSV = DATA_ROOT / "Wind_data" / "Global-Wind-Power-Tracker-February-2026-Below_Threshold.csv"
 
-#input: ENTSO-E actual generation
-ACTUAL_GENERATION_DIR = DATA_ROOT / "Actual_Generation" / "AggregatedGenerationPerType"
+#input: ENTSO-E actual generation. 2025 was downloaded again on 23 December 2026 (scripts/fetch_entsoe_generation.py):
+#the files of December 2025 lacked data in October-December, and ENTSO-E has revised values since. The other years
+#are links to the files in AggregatedGenerationPerType, which the 1.3.0 production run read
+ACTUAL_GENERATION_DIR = DATA_ROOT / "Actual_Generation" / "AggregatedGenerationPerType_2026-12-23"
 
 #input: bidding-zone polygons from entsoe-py 0.6.18 (field zoneName: NO_1 ... SE_4)
 BIDDING_ZONES_GEOJSON = (
@@ -80,8 +82,13 @@ PV_FLEET_SOURCES: dict[str, str] = {"Germany": "mastr"}
 #ENS, Denmark) are written to the published grid at the centre of their 0.25 degree box; a box with
 #fewer than this many of them in the published fleet is merged into the nearest box of the same
 #country, bidding zone and bucket (onshore / offshore) that has enough (fleet_sources.published_cells;
-#step 8), so no published cell is built from fewer
-PUBLISH_MIN_RESTRICTED_ROWS: int = 3
+#step 8), so no published cell is built from fewer. Step 26: the count is of sites
+#(PUBLISH_RESTRICTED_UNIT; fleet_sources.restricted_sites: a farm or register site counts once,
+#however many register rows it has); "rows" is the rule of steps 8-25 (PUBLISH_MIN_RESTRICTED_ROWS
+#then). Runs up to the 1.3.0 production run counted rows; build_release_archives.py merges their
+#grids to this rule (docs/asbuilt_grid.md)
+PUBLISH_MIN_RESTRICTED_SITES: int = 3
+PUBLISH_RESTRICTED_UNIT: str = "sites"
 
 #synthetic retired wind farms for the years before a register started (synthetic_history.py):
 #country -> on/off. Applies only where the country's wind source defines a history

@@ -164,7 +164,7 @@ def test_black_law_and_lambs_hill_duplicates_are_excluded():
 def test_release_refuses_internal_per_farm_series(tmp_path):
     import build_release_archives as bra
     root = tmp_path / "root"
-    for d, suffix in (("country-aggregated-production", "_pv_wind_country_timeseries.nc"),
+    for d, suffix in ((bra.RELEASED_FOLDERS[0], "_pv_wind_country_timeseries.nc"),   # step 26: adjusted
                       ("per-farm-production", "_pv_wind_grid.nc"),
                       ("correction_factors", "_pv_wind_country_factors.csv")):
         (root / d / "2015").mkdir(parents=True)

@@ -1,9 +1,9 @@
 {
  "script": "scripts/build_entsoe_coverage.py",
- "written": "2026-12-21T10:24:30+00:00",
+ "written": "2026-12-23T19:09:08+00:00",
  "entsoe": {
-  "source": "monthly rows from /Data/gfi/vindenergi/nab015/validation/benchmark_1.3.0_step19/coverage/entsoe_months_2015_2025.csv",
-  "folder": "/Data/gfi/vindenergi/nab015/Actual_Generation/AggregatedGenerationPerType",
+  "source": "ENTSO-E monthly files (build_factor_qa.entsoe_month_rows)",
+  "folder": "/Data/gfi/vindenergi/nab015/Actual_Generation/AggregatedGenerationPerType_2026-12-23",
   "dataset": "ENTSO-E Transparency Platform, Actual Generation per Production Type (16.1.B&C)",
   "years": [
    2015,

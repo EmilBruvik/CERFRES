@@ -127,6 +127,7 @@ def settings(wind_turbines: str | None = None, wind_wakes: str | None = None, pv
         "csp_towers": ",".join(str(v) for v in g("CSP_TOWER_IDS", ())) or "none",
         "fleet_year_only_start": g("FLEET_YEAR_ONLY_START", "01-01"),
         "fleet_year_only_end": g("FLEET_YEAR_ONLY_END", "12-31"),
+        "publish_restricted_unit": g("PUBLISH_RESTRICTED_UNIT", "rows"),
         "pv_from": None if pv_from is None else str(pv_from),
     }
 

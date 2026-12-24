@@ -12,6 +12,9 @@ are checked elsewhere: scripts/apply_wind_losses.py (onshore + offshore = wind_p
 scripts/regenerate_factors.py (observed values equal the source set), scripts/build_factor_qa.py
 annual (implausible factors) and scripts/build_release_archives.py (check_wind_split: every series and
 factor file of the release has the separate wind).
+
+Step 25: with --asbuilt-root, the as-built grid (scripts/build_asbuilt_grid.py) is checked against the
+target root's country series (verify_asbuilt); --asbuilt-only checks only that.
 """
 from __future__ import annotations
 
@@ -123,16 +126,53 @@ def verify_month(task: tuple) -> tuple[dict, list[dict]]:
     return summary, rows
 
 
+def verify_asbuilt(years, months, series_root: Path, asbuilt_root: Path, workers: int) -> pd.DataFrame:
+    """Step 25: each month of the as-built grid (scripts/build_asbuilt_grid.py) against the country
+    series of series_root: per hour and variable, the grid sum equals the areas' as-built series
+    (build_asbuilt_grid.verify_month; tolerance max(5 MW, 1e-4 x the value)); no NaN, no negative value."""
+    import build_asbuilt_grid as bag
+
+    tasks = [(y, m, series_root, asbuilt_root) for y in years for m in months]
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        recs = list(pool.map(bag.verify_month, tasks))
+    rows = []
+    for (y, m, *_), rec in zip(tasks, recs):
+        row = {"Year": y, "Month": m, "pass": rec["pass"], "missing": bool(rec.get("missing")),
+               "nan": rec["nan"], "negative": rec["negative"]}
+        for v in (*bag.GRID_VARIABLES, "solar"):
+            row[f"{v}_max_error_mw"] = rec[v]["max_error_mw"] if v in rec else float("nan")
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-root", type=Path, required=True)
     parser.add_argument("--target-root", type=Path, required=True)
-    parser.add_argument("--geometry", type=Path, required=True)
+    parser.add_argument("--geometry", type=Path, default=None, help="needed unless --asbuilt-only")
     parser.add_argument("--years", nargs="+", type=int, default=list(range(1995, 2026)))
     parser.add_argument("--months", nargs="+", type=int, default=list(range(1, 13)))
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--out-prefix", type=Path, required=True)
+    parser.add_argument("--asbuilt-root", type=Path, default=None,
+                        help="step 25: also check the as-built grid of this root against the target root's series")
+    parser.add_argument("--asbuilt-only", action="store_true", help="check only the as-built grid")
     args = parser.parse_args()
+
+    if args.asbuilt_root is not None:
+        asb = verify_asbuilt(args.years, args.months, args.target_root, args.asbuilt_root, args.workers)
+        args.out_prefix.parent.mkdir(parents=True, exist_ok=True)
+        asb.to_csv(args.out_prefix.with_name(args.out_prefix.name + "_asbuilt.csv"), index=False)
+        print(f"As-built grid: {int(asb['pass'].sum())}/{len(asb)} months pass; NaN {int(asb['nan'].sum())}, "
+              f"negative {int(asb['negative'].sum())}")
+        if args.asbuilt_only:
+            if not asb["pass"].all():
+                raise SystemExit(1)
+            return
+    elif args.asbuilt_only:
+        raise SystemExit("--asbuilt-only needs --asbuilt-root")
+    if args.geometry is None:
+        raise SystemExit("--geometry is required")
 
     tasks = [(y, m, args.source_root, args.target_root, args.geometry) for y in args.years for m in args.months]
     with ProcessPoolExecutor(max_workers=args.workers) as pool:

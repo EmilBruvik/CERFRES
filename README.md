@@ -50,7 +50,7 @@ DATA_ROOT/
 ├── Wind_data/
 │   ├── Global-Wind-Power-Tracker-February-2026.csv
 │   └── Global-Wind-Power-Tracker-February-2026-Below_Threshold.csv
-├── Actual_Generation/AggregatedGenerationPerType/{year}/{year}_{mm}_AggregatedGenerationPerType_16.1.B_C_r3.csv
+├── Actual_Generation/AggregatedGenerationPerType_2026-12-23/{year}/{year}_{mm}_AggregatedGenerationPerType_16.1.B_C_r3.csv
 └── highres-renewable-dataset/uncalibrated-v1.2/   # Output root (created automatically)
     ├── country-aggregated-production/
     ├── per-farm-production/
@@ -203,11 +203,38 @@ python scripts/apply_wind_losses.py --source $ROOT --dest $ROOT-losses10 --years
 **Release steps:** run them on the new root (`$ROOT-losses10`):
 
 1. `build_factor_qa.py scan` (writes the split rows, the kept hours per factor and, from step 19, the hours ENTSO-E reports);
-2. `regenerate_factors.py` (adds the onshore and offshore factors; the combined `Wind_Factor` of observed months is recomputed from the loss root's series, `--keep-run-wind` keeps the run's / 0.90; step 19: invalid months get the fallback value, `data/invalid_observations.csv`);
+2. `regenerate_factors.py` (adds the onshore and offshore factors; the combined `Wind_Factor` of observed months is recomputed from the loss root's series, `--keep-run-wind` keeps the run's / 0.90; PV of observed months is recomputed too, from the ENTSO-E files in `config.ACTUAL_GENERATION_DIR`, because the run read the older 2025 files, `--keep-run-pv` keeps the run's; step 19: invalid months get the fallback value, `data/invalid_observations.csv`);
 3. `build_factor_qa.py annual --scan <scan.csv> --factor-set $ROOT/correction_factors --out $ROOT/qa/factor_qa_annual.csv` (step 19: adds the ENTSO-E coverage columns; needs the Eurostat snapshot, by default the newest under `benchmark_inputs/eurostat/nrg_bal_peh/`, else `--eurostat`, and stops on a scan without the reported hours);
 4. `build_release_archives.py` (stops if a series has no split or a factor file has no split columns, `--allow-no-split` for an old root; from step 19 it also stops without `$ROOT/qa/factor_qa_annual.csv` with the coverage columns, `--qa-table`, and copies it into the release).
 
 A scan of the loss root compared with factors of the run's root flags every wind row with `factor_differs_from_series` (ratio 0.90), so the two cannot be mixed unnoticed. `rule1_checksums.py` and `verify_release.py` treat the wind grid variables as fixed between releases, so they report the 10 % as a change. Compare the loss root with its source through `WIND_LOSSES.json` instead.
+
+### As-built grid: `scripts/build_asbuilt_grid.py` (step 25)
+
+A second 5.5 km grid with the **as-built fleet of the month**, built after the run from the loss root's internal per-farm files. It has the fixed grid's grid, time axis, variables, units, chunking and compression. Method, restricted-source rule and the leakage argument: [docs/asbuilt_grid.md](docs/asbuilt_grid.md). It is released as a separate yearly zip, `CERFRES_Europe_hourly_asbuilt_grid_{year}_v{version}.zip` (one file, `{year}_asbuilt_grid_uncalibrated.nc`), so the other zips do not grow. The per-farm files and `asbuilt-grid-internal/` never enter a zip.
+
+Order after a run (step 26; `$L` is the loss root, which also holds the as-built grid and the adjusted series):
+
+```bash
+L=$ROOT-losses10
+python scripts/apply_wind_losses.py ...                                              # the loss root (README above)
+python scripts/build_asbuilt_grid.py inputs --source-root $L --out-root $L           # fleet table, area cells, merge map: about 3.5 min, 9 GB
+python scripts/adjust_restricted_series.py --root $L --workers 2                     # adjusted country series: about 90 s for 132 months
+python scripts/build_factor_qa.py scan --series-root $L/country-aggregated-production-adjusted --out $L/qa/factor_scan.csv
+python scripts/regenerate_factors.py --source ... --scan $L/qa/factor_scan.csv --out $L/correction_factors ...
+python scripts/build_factor_qa.py annual --scan $L/qa/factor_scan.csv --factor-set $L/correction_factors --out $L/qa/factor_qa_annual.csv ...
+python scripts/build_asbuilt_grid.py build  --source-root $L --out-root $L --workers 4   # 3-6 min and 1.3 GB per month and worker
+python scripts/verify_release.py --source-root $L --target-root $L --asbuilt-root $L --asbuilt-only --out-prefix $L/qa/asbuilt_verify
+python scripts/build_release_archives.py --root $L --out $RELEASE --version $VERSION --asbuilt-grid
+```
+
+- **Refused:** a root without `WIND_LOSSES.json`, or an input file whose wind lacks the loss (the loss is never applied here). Also refused: per-farm files from another run or other register snapshots than the fleet table; a farm whose rows are not in the table with its capacity; NaN or negative input.
+- **Wind:** each farm's series split over its rows' cells by capacity (`--wind-placement rows`, the default; `centroid` puts the farm at its centroid). In December 2025, where both fleets are the same, the hourly Σ|as-built − fixed| / Σ fixed over the cells without restricted rows is 0.72 % onshore and 0.17 % offshore with rows, and 12.3 % and 25.3 % with centroid.
+- **Restricted rows (ENS):** never at their own cells. Each zone's restricted output by type is spread over the published cells with weights fixed in time (docs/asbuilt_grid.md).
+- **Step 26, restricted sources:** published cells hold at least 3 restricted *sites* (farms or register sites, each counted once) per cell and type. The runs up to the 1.3.0 production run counted register rows; `inputs` writes the merge to the site rule (internal `asbuilt-grid-internal/restricted_merge.json`), the as-built grid uses the merged cells, and `build_release_archives.py` merges the yearly fixed grid's wind variables (sums per zone, type and hour unchanged) and refuses a year without the merge. `scripts/adjust_restricted_series.py` writes the released country series (`country-aggregated-production-adjusted/`): where a zone's as-built minus 2025-fleet wind of one type would consist of one or two restricted sites and no open farm, those sites count as in operation in that month. The factors, the factor QA table and the as-built grid are computed from these series; the release refuses unadjusted series and factors not computed from them. The model's series stay in `country-aggregated-production/` for validation and the benchmark. The Danish as-built series are therefore slightly approximate in a few months.
+- **Resumable:** a month that exists is kept. Each file is written to a temporary file and renamed. Months run in parallel (`--workers`, at most 4).
+- **Checks:** after each month, the grid sum per hour and variable is compared with the areas' as-built country series, within max(5 MW, 10⁻⁴ × value); no NaN, no negative value. The checks go to `asbuilt-grid-internal/checks/`, and `build_release_archives.py --asbuilt-grid` releases only years whose months all passed.
+- **Cost (step 25 test):** 2.5–5 min and about 1.3 GB per month and worker; about 220 MB per month for 2025.
 
 ### Benchmark against other datasets: `scripts/benchmark_datasets.py`
 
@@ -277,7 +304,7 @@ CERFRES/
 
 ### Grid files
 
-`{mm}_{year}_pv_wind_grid.nc` has dimensions `(time, y, x)`. All variables are in MW and describe the **fixed 2025 fleet** in every year, so differences between years come from the weather.
+`{mm}_{year}_pv_wind_grid.nc` has dimensions `(time, y, x)`. All variables are in MW and describe the **fixed 2025 fleet** in every year, so differences between years come from the weather. In the yearly release zips the months of a year are joined into `{year}_grid_uncalibrated.nc` (up to 1.2.0 named `{year}_per_farm_uncalibrated.nc`; it never held series of individual farms).
 
 | Variable | Content |
 |---|---|

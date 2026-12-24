@@ -223,7 +223,7 @@ def test_add_grid_cells_places_restricted_rows_at_box_centres(monkeypatch):
     import weather_energy_monthly as wem
 
     # k = 1: the synthetic table has fewer than 3 offshore phases (merging: tests/test_publish_cells.py)
-    monkeypatch.setattr(config, "PUBLISH_MIN_RESTRICTED_ROWS", 1)
+    monkeypatch.setattr(config, "PUBLISH_MIN_RESTRICTED_SITES", 1)
 
     class Indexer:
         def map_points(self, lat, lon):

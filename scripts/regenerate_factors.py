@@ -18,8 +18,11 @@ Factors do not enter the published series, so no simulation is needed.
   The changes file covers PV and the combined Wind (the previous set has no split columns).
 - Step 18 (unless --keep-run-wind): the combined Wind values of the observed period are the scan's
   recomputed factors (the series the scan read, i.e. the released loss series), not the source
-  set's, so that every released factor can be reproduced from the released series and ENTSO-E;
-  PV keeps the source set's values (they equal the recomputed ones).
+  set's, so that every released factor can be reproduced from the released series and ENTSO-E.
+- PV likewise (unless --keep-run-pv): the 1.3.0 production run read the ENTSO-E files of December
+  2025, the scan reads those in config.ACTUAL_GENERATION_DIR (2025 downloaded again in December
+  2026). With the same ENTSO-E files the recomputed PV factors equal the run's. A month without
+  a modelled PV fleet keeps the run's placeholder.
 - Step 19: the statuses use the invalid list in data/invalid_observations.csv (factor_history). An
   invalid_observation month carries the historical fallback of its calendar month (usable months
   only), or 1.0 where the area has none, instead of the calculated factor; the changes file marks
@@ -29,6 +32,7 @@ Factors do not enter the published series, so no simulation is needed.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Callable
@@ -117,6 +121,24 @@ def recompute_fallback_rows(table: pd.DataFrame) -> pd.DataFrame:
             result.value, row["modelled_asbuilt_mwh"], result.status,
         )
     return out.assign(Factor=new_factor, Status=new_status, Is_Fallback=is_fallback, Is_Invalid=is_invalid)
+
+
+def use_recomputed(table: pd.DataFrame, technology: str) -> pd.DataFrame:
+    """The table with the scan's factor_recomputed as the Factor of the technology's observed-period rows.
+    PV rows without a modelled as-built fleet keep their value (a placeholder, no_modelled_fleet)."""
+    rows = (table["Technology"] == technology) & ~np.array(
+        [fh.requires_fallback(a, y, m) for a, y, m in zip(table["Area"], table["Year"], table["Month"])], dtype=bool)
+    if technology == "PV":
+        rows &= table["modelled_asbuilt_mwh"] > 0.0
+    if table.loc[rows, "factor_recomputed"].isna().any():
+        raise ValueError(f"The scan has no recomputed {technology} factor for an observed month (ENTSO-E file missing?)")
+    dev = (table.loc[rows, "Factor"] / table.loc[rows, "factor_recomputed"]).replace([np.inf, -np.inf], np.nan)
+    print(f"{technology}, observed period: run value / recomputed, median {dev.median():.5f}, "
+          f"max |dev| {np.nanmax(np.abs(dev - 1)):.4f}, {int((np.abs(dev - 1) > 1e-3).sum())} of {int(rows.sum())} "
+          "months differ by more than 0.1 %", flush=True)
+    out = table.copy()
+    out.loc[rows, "Factor"] = table.loc[rows, "factor_recomputed"].to_numpy(dtype=np.float64)
+    return out
 
 
 SPLIT_TECHNOLOGIES = tuple(fh.SPLIT_TECHNOLOGY_COLUMNS)
@@ -243,7 +265,20 @@ def main() -> None:
     parser.add_argument("--keep-run-wind", action="store_true",
                         help="keep the source set's combined wind values of the observed period (default: "
                              "recomputed from the series the scan read, step 18)")
+    parser.add_argument("--keep-run-pv", action="store_true",
+                        help="keep the source set's PV values of the observed period (default: recomputed from "
+                             "the series and the ENTSO-E files the scan read)")
+    parser.add_argument("--allow-unadjusted", action="store_true",
+                        help="accept a scan of series without the step-26 adjustment, or --keep-run-wind "
+                             "(the run's wind factors come from the model's series); not for a release")
     args = parser.parse_args()
+    scan_meta = Path(str(args.scan) + ".meta.json")
+    adjusted = (scan_meta.is_file() and json.loads(scan_meta.read_text(encoding="utf-8")).get("series_adjusted")
+                and not args.keep_run_wind)
+    if not adjusted and not args.allow_unadjusted:
+        raise SystemExit("step 26: the released wind factors must come from the adjusted series: a scan "
+                         "(build_factor_qa.py scan) of country-aggregated-production-adjusted/ and no "
+                         "--keep-run-wind (--allow-unadjusted for other uses)")
 
     if args.out.resolve() in (args.source.resolve(), args.previous.resolve()):
         raise ValueError("--out must differ from --source and --previous")
@@ -265,15 +300,10 @@ def main() -> None:
         # (loss) series, as the separate factors are, so every released factor is reproducible from
         # the released files; the run's own value / 0.90 differs where the 1 MW threshold of the
         # factor calculation falls differently (95 % of the months within 0.5 %)
-        wind = (table["Technology"] == "Wind") & ~np.array(
-            [fh.requires_fallback(a, y, m) for a, y, m in zip(table["Area"], table["Year"], table["Month"])])
-        if table.loc[wind, "factor_recomputed"].isna().any():
-            raise ValueError("The scan has no recomputed wind factor for an observed month (ENTSO-E file missing?)")
-        dev = (table.loc[wind, "Factor"] / table.loc[wind, "factor_recomputed"]).replace([np.inf, -np.inf], np.nan)
-        print(f"combined wind, observed period: run value / recomputed, median {dev.median():.5f}, "
-              f"max |dev| {np.nanmax(np.abs(dev - 1)):.4f}", flush=True)
-        table.loc[wind, "Factor"] = table.loc[wind, "factor_recomputed"].to_numpy(dtype=np.float64)
-        source = source.assign(Factor=table["Factor"].to_numpy())   # the values the observed rows must keep
+        table = use_recomputed(table, "Wind")
+    if not args.keep_run_pv:
+        table = use_recomputed(table, "PV")
+    source = source.assign(Factor=table["Factor"].to_numpy())   # the values the observed rows must keep
     table = table.drop(columns="factor_recomputed")
 
     regenerated = recompute_fallback_rows(classify_observed_period(table))
@@ -286,6 +316,10 @@ def main() -> None:
         written = pd.concat([regenerated[cols], split[cols]], ignore_index=True)
         print(split.groupby(["Technology", "Status"]).size().to_string())
     write_factor_files(written, args.out)
+    # step 26: build_release_archives.py releases factors only from the adjusted series
+    (args.out / "FACTORS_SOURCE.json").write_text(json.dumps(
+        {"scan": str(args.scan), "series_adjusted": bool(adjusted), "keep_run_wind": bool(args.keep_run_wind),
+         "keep_run_pv": bool(args.keep_run_pv)}, indent=1), encoding="utf-8")
 
     observed = regenerated[~regenerated["Is_Fallback"] & ~regenerated["Is_Invalid"]]
     if not np.array_equal(
@@ -309,7 +343,7 @@ def main() -> None:
 
     print(regenerated.groupby(["Technology", "Status"]).size().to_string())
     print(changes.groupby("Kind").size().to_string())
-    print("Non-fallback values equal the source set.", flush=True)
+    print("Non-fallback values equal the scan's (or, with --keep-run-..., the source set's).", flush=True)
 
 
 if __name__ == "__main__":
