@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Figs. 5-7 of the paper: Norwegian wind farms (hourly and monthly) and PV in two Danish regions.
 
-    python scripts/plot_local_validation.py OUTDIR [--root ROOT] [--jobs 6]
+    python scripts/plot_local_validation.py OUTDIR [--root ROOT] [--jobs 6] [--only hourly monthly denmark]
 
 Writes fig_farms_hourly.pdf (four farms, January 2023), fig_farms_monthly.pdf (six farms, monthly capacity
 factors 2015-2025) and fig_dk_regions.pdf (1-14 June 2023), and prints the scores shown in them. Existing
-files are not overwritten. The series come from local_validation_qa.py. In the Danish figure, hours without
+files are not overwritten. The hourly figure has the style of Fig. 4 (plot_reported_generation.py): thin hourly lines,
+thick running means over HOURLY_MEAN hours, and the error as simulated minus reported. The series come from local_validation_qa.py. In the Danish figure, hours without
 reported data are left as gaps, and the grey area is the CERRA radiation averaged over the cells of the region.
 """
 from __future__ import annotations
@@ -32,8 +33,11 @@ MONTHLY_FARMS = ("Kjøllefjord", "Fakken", "Ytre Vikna", "Hitra", "Åsen II", "L
 YEARS = (2015, 2025)
 DK_YEAR, DK_MONTH, DK_DAYS = 2023, 6, 14
 REPORTED, SIMULATED, RADIATION = "#EE6677", "#4477AA", "#AAAAAA"
+HOURLY_MEAN = 6
+REPORTED_MEAN, SIMULATED_MEAN, ERROR, ERROR_MEAN = "#BB5566", "#004488", "#228833", "#114419"   # as in Fig. 4
 STYLE = {"text.usetex": True, "font.family": "serif", "font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9,
          "xtick.labelsize": 8.5, "ytick.labelsize": 8.5, "legend.fontsize": 8.5, "axes.linewidth": 0.7}
+FIGURES = ("hourly", "monthly", "denmark")
 OUTPUTS = ("fig_farms_hourly.pdf", "fig_farms_monthly.pdf", "fig_dk_regions.pdf")
 
 
@@ -47,21 +51,41 @@ def note(ax, text) -> None:
 
 
 def hourly(d, ids, out) -> None:
-    fig, axes = plt.subplots(2, 2, figsize=(7.2, 3.9), sharex=True, layout="constrained")
-    for i, (ax, name) in enumerate(zip(axes.flat, HOURLY_FARMS)):
+    fig = plt.figure(figsize=(7.2, 5.6), layout="constrained")
+    grid = fig.add_gridspec(2, 2, hspace=0.04)
+    first = pd.Period(HOURLY_MONTH, "M").start_time
+    for i, name in enumerate(HOURLY_FARMS):
         x = d[(d.plant == ids[name]) & (d.month == pd.Period(HOURLY_MONTH, "M"))].set_index("time").asfreq("h")
         score = lv.farm_scores(x.dropna()).iloc[0]
         print(f"{name} {HOURLY_MONTH}: {score.round(3).to_dict()}, highest simulated {x.s.max() / x.mw.max():.2f}, "
               f"reported {x.o.max() / x.mw.max():.2f} of capacity")
-        ax.axhline(x.mw.max(), color="0.5", lw=0.7, ls="--", label="Installed capacity")
-        ax.plot(x.o, color=REPORTED, lw=0.8, label="Reported (NVE)")
-        ax.plot(x.s, color=SIMULATED, lw=0.8, label="Simulated (CERFRES)")
-        ax.set_ylim(0, 1.25 * x.mw.max())
-        title(ax, i, name, x.dropna())
-        note(ax, f"$r={score.r:.2f}$, NMAE $={score.NMAE:.2f}$")
-    axes[1, 0].xaxis.set_major_locator(mdates.WeekdayLocator(byweekday=mdates.SU))
-    axes[1, 0].xaxis.set_major_formatter(mdates.DateFormatter("%-d %b"))
-    finish(fig, axes, "Power (MW)", out)
+        cell = grid[i // 2, i % 2].subgridspec(2, 1, height_ratios=(2, 1), hspace=0.03)
+        top = fig.add_subplot(cell[0])
+        low = fig.add_subplot(cell[1], sharex=top)
+        error = x.s - x.o
+        for ax, y, thin, thick, ls, label in (
+                (top, x.o, REPORTED, REPORTED_MEAN, "-", f"Reported ({HOURLY_MEAN}h)"),
+                (top, x.s, SIMULATED, SIMULATED_MEAN, "--", f"Simulated ({HOURLY_MEAN}h)"),
+                (low, error, ERROR, ERROR_MEAN, "-", None)):
+            ax.plot(y, color=thin, lw=0.6, alpha=0.5)
+            ax.plot(y.rolling(HOURLY_MEAN, center=True).mean(), color=thick, lw=1.5, ls=ls, label=label)
+        top.axhline(x.mw.max(), color="0.4", lw=0.8, ls=":", label="Installed capacity")
+        low.axhline(0, color="black", lw=0.7)
+        top.set_ylim(0, 1.3 * x.mw.max())
+        low.set_ylim(-1.1 * error.abs().max(), 1.1 * error.abs().max())
+        top.tick_params(labelbottom=False)
+        title(top, i, name, x.dropna())
+        note(top, f"$r={score.r:.2f}$, NMAE $={score.NMAE:.2f}$")
+        low.set_xlim(first, first + pd.offsets.MonthBegin(1))
+        low.xaxis.set_major_locator(mdates.WeekdayLocator(byweekday=mdates.SU))
+        low.xaxis.set_major_formatter(mdates.DateFormatter("%-d %b"))
+        if i % 2 == 0:
+            top.set_ylabel("Generation (MW)")
+            low.set_ylabel("Error (MW)")
+        if i == 0:
+            legend(fig, [top])
+    fig.align_ylabels(fig.axes)
+    fig.savefig(out)
 
 
 def monthly(d, ids, out) -> None:
@@ -91,10 +115,14 @@ def monthly(d, ids, out) -> None:
 def finish(fig, axes, ylabel, out) -> None:
     for ax in axes[:, 0]:
         ax.set_ylabel(ylabel)
-    handles = {l: h for h, l in zip(*axes[0, 0].get_legend_handles_labels())}
+    legend(fig, axes.flat)
+    fig.savefig(out)
+
+
+def legend(fig, axes) -> None:
+    handles = {l: h for h, l in zip(*axes[0].get_legend_handles_labels())}
     order = sorted(handles, key=lambda l: ("Rep", "Sim", "Ins").index(l[:3]))
     fig.legend([handles[l] for l in order], order, loc="outside upper center", ncols=3, frameon=False)
-    fig.savefig(out)
 
 
 def radiation() -> pd.DataFrame:
@@ -151,17 +179,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("outdir", type=Path)
     p.add_argument("--root", type=Path, default=lv.ROOT)
     p.add_argument("--jobs", type=int, default=6)
+    p.add_argument("--only", nargs="+", choices=FIGURES, default=FIGURES, help="figures to draw (default: all)")
     args = p.parse_args(argv)
-    paths = [args.outdir / n for n in OUTPUTS]
-    for path in paths:
+    paths = dict(zip(FIGURES, (args.outdir / n for n in OUTPUTS)))
+    for path in (paths[f] for f in args.only):
         if path.exists():
             p.error(f"{path} exists")
     plt.rcParams.update(STYLE)
-    d, names = lv.farm_series(args.root, YEARS, args.jobs)
-    ids = {n: i for i, n in names.items()}
-    hourly(d, ids, paths[0])
-    monthly(d, ids, paths[1])
-    denmark(args.root, paths[2])
+    if {"hourly", "monthly"} & set(args.only):
+        years = YEARS if "monthly" in args.only else (int(HOURLY_MONTH[:4]),) * 2
+        d, names = lv.farm_series(args.root, years, args.jobs)
+        ids = {n: i for i, n in names.items()}
+    if "hourly" in args.only:
+        hourly(d, ids, paths["hourly"])
+    if "monthly" in args.only:
+        monthly(d, ids, paths["monthly"])
+    if "denmark" in args.only:
+        denmark(args.root, paths["denmark"])
     return 0
 
 

@@ -85,6 +85,8 @@ ALLOWED_IN_FILE = {
     ("entsoe_coverage.csv", 127.0, "Kosovo (XK)\nPV\n2016\n0\n0\n8784\n0\n\nXK\n\n0\n127\n\nno_entsoe"):
         "Eurostat nrg_bal_peh: Kosovo's PV in 2016, in MWh (data/entsoe_coverage.csv)",
 }
+# CSV file name -> columns that count hours and so hold no capacity: read_text leaves them out
+COUNT_COLUMNS = {"factor_qa_annual.csv": ("hours", "entsoe_hours")}
 _SPACES = " " + chr(0xA0) + chr(0x202F) + chr(0x2009)   # plain, no-break, narrow no-break, thin
 _GROUPED_RE = re.compile(r"(?<![\d.,])\d{1,3}(?:[" + _SPACES + r",]\d{3})+(?:[.,]\d+)?(?![\d])")
 _PLAIN_RE = re.compile(r"(?<![\d.,])\d+(?:[.,]\d+)?(?![\d])")
@@ -275,11 +277,13 @@ def release_leaks(texts: dict[str, str], withheld: Withheld) -> list[str]:
 
 def read_text(path: Path) -> str:
     """A file's text for the scan: a CSV cell by cell, one per line (so the commas between cells are
-    not read as thousands separators), any other file as it is."""
+    not read as thousands separators) and without its COUNT_COLUMNS, any other file as it is."""
     path = Path(path)
     if path.suffix.lower() == ".csv":
         with path.open("r", newline="", encoding="utf-8") as fin:
-            return "\n".join(cell for row in csv.reader(fin) for cell in row)
+            rows = list(csv.reader(fin))
+        skip = {i for i, c in enumerate(rows[0] if rows else []) if c in COUNT_COLUMNS.get(path.name, ())}
+        return "\n".join(cell for row in rows for i, cell in enumerate(row) if i not in skip)
     return path.read_text(encoding="utf-8")
 
 

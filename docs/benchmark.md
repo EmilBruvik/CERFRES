@@ -46,6 +46,7 @@ The rules were fixed before any score was looked at, from the observations and t
   - Country ratios found (official table of 19 December 2026): Germany, Energy-Charts DC/AC, 1.040 (2002) to 1.095 (2025); Italy, Terna DC / Eurostat AC, 1.014–1.044 (2021–2024). No pair was rejected. DC capacity against step 17 (all AC × 1.25): Germany 2020 +1.6 %, 2022–2024 −11 to −12 %, 2025 +9.5 %; Italy 2021–2024 −16.5 to −18.9 %; every other country unchanged. The observed capacity factor of 2023 rises by 13.0 % in Germany and 21.7 % in Italy (2015: Germany +0.1 %). `official_pv_basis_effect.csv` gives it per country for the benchmark year.
   - `--pv-rule step17` gives the step 17 rule (AC × 1.25 everywhere), only to show the change.
   - Wind is not affected.
+- **Capacities that may not be redistributed:** a wind capacity from Terna, ENTSO-E NGC, MAVIR or SEAI is replaced by Eurostat's total where Eurostat has no onshore/offshore split and the country has no offshore wind (`replace_restricted`). Of the year ends 2014 to 2025, this changes only Bulgaria's onshore capacity at the end of 2014 (−0.3 %). Without it, the published scores would give the restricted value back.
 - **PECD wind:** given per zone only.
   - A country's value is the mean over its zones, weighted by CERFRES capacity per zone.
   - Farms are assigned to zones with the PECD region masks.
@@ -125,11 +126,11 @@ PYTHONDONTWRITEBYTECODE=1 nice -n 15 /Data/gfi/vindenergi/nab015/CERFRES_v1.2_en
 PYTHONDONTWRITEBYTECODE=1 nice -n 15 /Data/gfi/vindenergi/nab015/CERFRES_v1.2_env/bin/python scripts/benchmark_datasets.py \
   --year 2015 --cerfres-root /Data/gfi/vindenergi/nab015/highres-renewable-dataset/uncalibrated-v1.3-final-losses10 \
   --cerfres-code /Data/gfi/vindenergi/nab015/CERFRES_v1.3_final_clone \
-  --out-dir /Data/gfi/vindenergi/nab015/validation/benchmark_1.3.0/2015 --paper-check --steps
+  --out-dir /Data/gfi/vindenergi/nab015/validation/benchmark_1.3.0_2026-12-25/2015 --paper-check --steps
 PYTHONDONTWRITEBYTECODE=1 nice -n 15 /Data/gfi/vindenergi/nab015/CERFRES_v1.2_env/bin/python scripts/benchmark_datasets.py \
   --year 2020 --cerfres-root /Data/gfi/vindenergi/nab015/highres-renewable-dataset/uncalibrated-v1.3-final-losses10 \
   --cerfres-code /Data/gfi/vindenergi/nab015/CERFRES_v1.3_final_clone \
-  --out-dir /Data/gfi/vindenergi/nab015/validation/benchmark_1.3.0/2020
+  --out-dir /Data/gfi/vindenergi/nab015/validation/benchmark_1.3.0_2026-12-25/2020
 ```
 
 EMHIRES ends in 2015, so it is not in the 2020 tables. Tests: `tests/test_benchmark_datasets.py`.

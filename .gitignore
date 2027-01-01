@@ -48,6 +48,7 @@ scripts/custom_latex_style.mplstyle
 #artifacts
 Copernicus_LaTeX_Package
 notebooks
+Referee_comments
 app
 .claude
 .vscode

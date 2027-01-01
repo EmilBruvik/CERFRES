@@ -1,0 +1,83 @@
+<p>CERFRES (CERRA-derived Farm-level Renewable Energy Systems generation for Europe) is an open dataset of weather-driven wind and solar photovoltaic (PV) power generation across Europe. It provides hourly generation for 1995&ndash;2025 per country and bidding zone and on a grid of 5.5 &times; 5.5 km.</p>
+<p>The generation is simulated with physically based models from the location and technical data of each installation and the weather of the Copernicus European Regional ReAnalysis (CERRA). Output is released per zone and per grid cell. Series of individual farms are not part of it. The code is available at <a href="https://github.com/EmilBruvik/CERFRES">https://github.com/EmilBruvik/CERFRES</a>.</p>
+<p>All series are <strong>uncorrected</strong>. Monthly correction factors are provided separately. Two fleets are used:</p>
+<ul>
+<li><strong>Fixed 2025 fleet:</strong> the installations in operation in December 2025, applied to every year. Differences between years come from the weather only.</li>
+<li><strong>As-built fleet:</strong> the installations in operation in each month.</li>
+</ul>
+<!-- separate -->
+<p>This record holds the zone series for both fleets and the grid for the fixed 2025 fleet. The grid for the as-built fleet is a separate dataset: <a href="https://doi.org/{DOI_ASBUILT}">https://doi.org/{DOI_ASBUILT}</a>.</p>
+<!-- /separate -->
+<h3><strong>Changes in version 1.3.0</strong></h3>
+<p>The model has been revised and all values are new. Do not mix files of this version with those of earlier versions.</p>
+<ul>
+<li>The wind fleets of several countries and the German PV fleet come from national registers instead of the Global Energy Monitor, and fleets of other countries are completed with national sources and official totals.</li>
+<li>Each wind farm has its own hub height and specific power where a register provides them.</li>
+<li>Wind output includes the wake losses within each farm and a fixed 10 % for other losses. Curtailment is not modeled.</li>
+<li>Distributed PV has its own hourly profile and follows official national capacities. Most countries that had none in version 1.2.0 now have it.</li>
+<li>Wind values were labeled two hours before the time for which they are valid. This is corrected.</li>
+<li>The country series give onshore and offshore wind separately, and there are separate correction factors for PV, onshore wind and offshore wind.</li>
+<li>The grid is also available for the as-built fleet.</li>
+<li>The grid file is renamed from <code>{year}_per_farm_uncalibrated.nc</code> to <code>{year}_grid_uncalibrated.nc</code>. It never held series of individual farms.</li>
+<li>Months in which ENTSO-E reports persistently less than Eurostat are marked as invalid and are not used for the correction factors.</li>
+</ul>
+<p>The full list is in <a href="https://github.com/EmilBruvik/CERFRES/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+<h3><strong>Files</strong></h3>
+<ul>
+<li><code>CERFRES_Europe_hourly_{year}_v1.3.0.zip</code>, one per year, with
+<ul>
+<li><code>{year}_country_aggregated_uncalibrated.nc</code>: series per country and bidding zone</li>
+<li><code>{year}_grid_uncalibrated.nc</code>: grid, fixed 2025 fleet</li>
+<li><code>{year}_correction_factors_uncalibrated.csv</code>: monthly correction factors</li>
+</ul>
+</li>
+<!-- full -->
+<li><code>CERFRES_Europe_hourly_asbuilt_grid_{year}_v1.3.0.zip</code>, one per year, with <code>{year}_asbuilt_grid_uncalibrated.nc</code>: grid, as-built fleet. Its variables are those of the fixed grid. In each hour, the cells sum to the as-built series of the zones.</li>
+<!-- /full -->
+<li><code>factor_qa_annual.csv</code>: quality control of the factors per area, technology and year</li>
+<li><code>entsoe_coverage.csv</code>, <code>entsoe_coverage_high.csv</code>, <code>entsoe_coverage.json</code>: annual generation reported by ENTSO-E compared with Eurostat</li>
+<li><code>invalid_observations.csv</code>: periods in which the reported generation is not used</li>
+<li><code>official_wind_capacity.csv</code>, <code>official_pv_capacity.csv</code>, <code>official_capacity_README.md</code>: official installed capacity with sources and terms</li>
+<li><code>validation.zip</code>: observations, simulated series and benchmark scores used in the validation</li>
+<li><code>MD5SUMS.txt</code>: checksums</li>
+</ul>
+<h3><strong>Country and bidding-zone series</strong></h3>
+<p>Dimensions <code>time</code> (hourly) and <code>area</code> (47 countries and bidding zones). Values in MW.</p>
+<ul>
+<li><code>pv_power_mw</code>, <code>pv_power_mw_2025</code>: PV of the as-built and of the fixed 2025 fleet, including distributed PV and solar thermal plants (almost all in Spain)</li>
+<li><code>wind_power_mw</code>, <code>wind_power_mw_2025</code>: wind of the as-built and of the fixed 2025 fleet</li>
+<li><code>wind_power_mw_onshore</code>, <code>wind_power_mw_offshore</code>: the two parts of <code>wind_power_mw</code> (as-built fleet)</li>
+</ul>
+<h3><strong>Grid</strong></h3>
+<p>Dimensions <code>time</code> (hourly), <code>y</code> and <code>x</code> (1069 &times; 1069), with <code>latitude</code> and <code>longitude</code> per cell. Values in MW per cell.</p>
+<ul>
+<li><code>wind_power_mw_onshore</code>, <code>wind_power_mw_offshore</code>: wind</li>
+<li><code>pv_power_mw</code>: utility-scale PV and solar thermal plants at their location</li>
+<li><code>pv_power_mw_distributed</code>: distributed PV, placed by population</li>
+</ul>
+<p>Cells at a border can hold output from both countries, so use the country series for national totals. The data terms of the Danish wind turbine register do not allow single farms to be shown. Danish wind farms are therefore placed in groups of at least three sites and not at their exact location.</p>
+<h3><strong>Time</strong></h3>
+<p>All times are UTC. Wind power is the instantaneous value at the time given. PV power is the mean over the hour that starts at the time given, as in the data of ENTSO-E.</p>
+<h3><strong>Correction factors</strong></h3>
+<p>The files have 47 rows per month, with the months in order, and the columns <code>Area</code>, <code>PV_Factor</code>, <code>Wind_Onshore_Factor</code>, <code>Wind_Offshore_Factor</code>, <code>Wind_Factor</code> (total wind) and a <code>_Status</code> column for each factor. Multiplying an as-built series by its factor brings its monthly total close to the generation reported by ENTSO-E. Agreement with ENTSO-E after the correction is therefore not an independent validation.</p>
+<ul>
+<li><code>observed</code>: calculated from the generation reported for this month</li>
+<li><code>historical_fallback</code>: no usable reported data (all months of 1995&ndash;2014, and the United Kingdom from June 2021). Weighted mean of the observed factors of the same calendar month</li>
+<li><code>combined_observation</code>: ENTSO-E reports only one type of wind. The factor of total wind is given for both types</li>
+<li><code>few_observations</code>: ten hours or fewer could be used</li>
+<li><code>invalid_observation</code>: ENTSO-E data exist but do not describe the generation of the area. The value is the fallback, or 1.0 where there is none</li>
+<li><code>no_observation</code>: too few reported data. The value 1.0 is a placeholder and does not mean that there is no bias</li>
+<li><code>no_modelled_fleet</code>: no installations in the model. Do not apply the value</li>
+</ul>
+<p>The factors belong to the as-built fleet and should not be applied to the 2025 fleet, to single grid cells or to single farms. They also absorb differences in installed capacity, so a factor near 1 does not show that the output per MW is right.</p>
+<h3><strong>Known limitations</strong></h3>
+<ul>
+<li>The model overestimates PV generation in most countries, and offshore wind in every country evaluated.</li>
+<li>Romania and Ukraine have no distributed PV, because no complete open series was found.</li>
+<li>The tilt (35&deg;) and orientation (towards the equator) of distributed PV are assumptions.</li>
+<li>For the first two hours of January 1995, wind repeats the value of the third hour.</li>
+</ul>
+<h3><strong>Validation data</strong></h3>
+<p><code>validation.zip</code> holds generation per production type from the ENTSO-E Transparency Platform (2015&ndash;2025), production of Norwegian wind farms from NVE, generation of the Danish regions from Energi Data Service, tables of the Global Energy Monitor, the simulated series of the Norwegian wind farms, and the scores of the benchmark. The data of other providers are copies of sources that are updated continuously. Their own terms apply and are listed in the README of the archive.</p>
+<h3><strong>Licence and attribution</strong></h3>
+<p>CC BY 4.0, except for data of other providers in <code>validation.zip</code> and the official capacity tables, for which the terms of each source apply. Generated using Copernicus Climate Change Service information. Neither the European Commission nor ECMWF is responsible for any use that may be made of the information it contains.</p>

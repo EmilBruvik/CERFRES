@@ -273,13 +273,19 @@ def taylor(args) -> None:
         raise SystemExit(f"{args.output} exists")
     t = pd.read_csv(args.outdir / "scores.csv")
     t = t[t.why_left_out.isna()]
-    plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 10})
+    # Font settings of Figs. 5-7 (plot_local_validation.py); the same figure width gives the same text size in the paper
+    plt.rcParams.update({"text.usetex": True, "font.family": "serif", "font.size": 9, "axes.titlesize": 9,
+                         "axes.labelsize": 9, "xtick.labelsize": 8.5, "ytick.labelsize": 8.5, "legend.fontsize": 8.5,
+                         "axes.linewidth": 0.7})
     colours = ["#4477AA", "#EE6677", "#228833", "#CCBB44", "#66CCEE", "#AA3377", "#222222"]
     markers = ["o", "s", "^", "D", "v", "P", "X"]
     names = sorted(t.label.unique())
     style = {n: (colours[i % 7], markers[(i + i // 7) % 7]) for i, n in enumerate(names)}
     limit = args.limit
-    fig, axes = plt.subplots(1, 2, figsize=(11, 5.3), subplot_kw={"projection": "polar"})
+    width, height, side = 7.2, 5.5, 3.02      # inches; side of one diagram
+    fig = plt.figure(figsize=(width, height))
+    axes = [fig.add_axes((x / width, 1.92 / height, side / width, side / height), projection="polar")
+            for x in (0.1, 3.68)]
     for ax, tech, title in zip(axes, ("Wind", "PV"), ("(a) Wind", "(b) PV")):
         ax.set(thetamin=0, thetamax=90, rlim=(0, limit))
         ax.grid(False)
@@ -295,24 +301,25 @@ def taylor(args) -> None:
         g_th, g_r = np.meshgrid(a, np.linspace(0, limit, 200))
         cs = ax.contour(g_th, g_r, np.sqrt(1 + g_r ** 2 - 2 * g_r * np.cos(g_th)), levels=np.arange(0.25, 2.1, 0.25),
                         colors="#228833", linewidths=0.6, linestyles="--", alpha=0.6)
-        ax.clabel(cs, fontsize=7, fmt="%g")
-        ax.plot(0, 1, marker="*", ms=13, color="#BB5566", clip_on=False, zorder=6)
+        # Label positions (distance from the star, direction) inside the quarter circle and away from the symbols
+        at = [1 + d * np.exp(1j * np.radians(w)) for d, w in zip(cs.levels, (150, 160, 150, 135, 125, 120, 115, 110))]
+        ax.clabel(cs, fontsize=7, fmt="%g", manual=[(np.angle(z), abs(z)) for z in at if abs(z) < limit])
+        ax.plot(0, 1, marker="*", ms=10, color="#BB5566", clip_on=False, zorder=6)
         for r in t[t.tech == tech].itertuples():
             if r.sd_ratio > limit:
                 print(f"outside the diagram: {tech} {r.label} sd ratio {r.sd_ratio:.2f} r {r.r:.3f}")
                 continue
             c, m = style[r.label]
-            ax.plot(np.arccos(r.r), r.sd_ratio, marker=m, ms=6, mec=c, mew=1.1, mfc="white" if r.low else c,
+            ax.plot(np.arccos(r.r), r.sd_ratio, marker=m, ms=4.8, mec=c, mew=0.9, mfc="white" if r.low else c,
                     ls="", zorder=5 if r.low else 4, clip_on=False)
         ax.text(np.pi / 4, limit * 1.13, "Correlation", rotation=-45, ha="center", va="center", color="0.35")
-        ax.set_xlabel("Standard deviation relative to reported", labelpad=16)
+        ax.set_xlabel("Standard deviation relative to reported", labelpad=14)
         ax.set_title(title, loc="left")
-    handles = [plt.Line2D([], [], marker="*", ms=11, color="#BB5566", ls="", label="Reported")]
-    handles += [plt.Line2D([], [], marker=m, ms=6, color=c, ls="", label=n) for n, (c, m) in style.items()]
-    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 0.03), ncol=5, frameon=False, fontsize=8.5,
-               handletextpad=0.2, columnspacing=1.2)
-    fig.subplots_adjust(wspace=0.12)
-    fig.savefig(args.output, bbox_inches="tight", pad_inches=0.03)
+    handles = [plt.Line2D([], [], marker="*", ms=9, color="#BB5566", ls="", label="Reported")]
+    handles += [plt.Line2D([], [], marker=m, ms=4.8, color=c, ls="", label=n) for n, (c, m) in style.items()]
+    fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0), ncol=5, frameon=False, handletextpad=0.1,
+               columnspacing=0.9, labelspacing=0.35)
+    fig.savefig(args.output)
 
 
 def main() -> None:

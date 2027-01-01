@@ -28,6 +28,9 @@ STYLE = [
     ("EMHIRES", "main", "EMHIRES", "#009E73", "^", True),
     ("Ninja", "main", "Renewables.ninja", "#E69F00", "D", True),
 ]
+# Font settings of Figs. 5-7 (plot_local_validation.py); the same figure width gives the same text size in the paper
+FONT = {"text.usetex": True, "font.family": "serif", "font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9,
+        "xtick.labelsize": 8.5, "ytick.labelsize": 8.5, "legend.fontsize": 8.5, "axes.linewidth": 0.7}
 NAMES = {"onshore": "Onshore wind", "offshore": "Offshore wind", "pv": "Solar PV"}
 PANELS = [[("onshore", 2015)], [("onshore", 2020)], [("pv", 2015), ("pv", 2020)],
           [("offshore", 2015), ("offshore", 2020)]]
@@ -59,7 +62,6 @@ def draw_panel(ax, m: pd.DataFrame, tech: str, handles: dict) -> int:
     ax.set_xticks(range(len(cc)))
     ax.set_xticklabels(cc)
     ax.tick_params(axis="x", length=0, pad=2)
-    ax.grid(axis="y", color="0.85", lw=0.4, zorder=0)
     return len(cc)
 
 
@@ -73,19 +75,19 @@ def main() -> None:
 
     data = {y: pd.read_csv(args.root / str(y) / "metrics_per_country.csv") for y in YEARS}
     data = {y: m[m["period"] == "hourly"] for y, m in data.items()}
-    plt.rcParams.update({"font.size": 7.5, "axes.titlesize": 7.5, "pdf.fonttype": 42, "font.family": "DejaVu Sans"})
-    fig = plt.figure(figsize=(6.9, 7.1))
-    outer = fig.add_gridspec(4, 1, hspace=0.48, left=0.085, right=0.99, top=0.94, bottom=0.04)
+    plt.rcParams.update(FONT)
+    fig = plt.figure(figsize=(7.2, 7.5))
+    outer = fig.add_gridspec(4, 1, hspace=0.48, left=0.085, right=0.99, top=0.925, bottom=0.03)
     letters, handles = iter("abcdef"), {}
     for row, panels in enumerate(PANELS):
         widths = [len(select(data[y], "CERFRES (uncorrected)", "main", t)) + 1.2 for t, y in panels]
-        inner = outer[row].subgridspec(1, len(panels), width_ratios=widths, wspace=0.12)
+        inner = outer[row].subgridspec(1, len(panels), width_ratios=widths, wspace=0.16)
         for i, (tech, year) in enumerate(panels):
             ax = fig.add_subplot(inner[0, i])
             n = draw_panel(ax, data[year], tech, handles)
             ax.set_title(f"({next(letters)}) {NAMES[tech]} {year} ({n} countries)", loc="left")
             if i == 0:
-                ax.set_ylabel("Normalized bias (–)")
+                ax.set_ylabel("Normalized bias (--)")
     order = [s[2] for s in STYLE]
     fig.legend([handles[k] for k in order], order, loc="upper center", ncol=5, frameon=False,
                bbox_to_anchor=(0.53, 0.995), handletextpad=0.2, columnspacing=1.2)

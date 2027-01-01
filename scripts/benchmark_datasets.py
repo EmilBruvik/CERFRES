@@ -174,7 +174,7 @@ import entsoe_coverage as ec  # noqa: E402  (step 19: the ENTSO-E/Eurostat limit
 
 NAB = Path("/Data/gfi/vindenergi/nab015")
 DEFAULTS = {
-    "entsoe_dir": NAB / "Actual_Generation/AggregatedGenerationPerType",
+    "entsoe_dir": NAB / "Actual_Generation/AggregatedGenerationPerType_2026-12-23",   # config.ACTUAL_GENERATION_DIR
     "pecd_root": NAB / "PECD4.2",
     "eurostat_root": NAB / "validation/benchmark_inputs",
     "emhires_onshore": NAB / "Wind_data/EMHIRES_WIND_ONSHORE_COUNTRY/EMHIRES_WIND_COUNTRY_June2019.csv",
@@ -197,6 +197,7 @@ DATASETS = (C_UNC, C_CAL, "PECD", "EMHIRES", "Ninja")
 LONG_NAME = {C_UNC: C_UNC, C_CAL: C_CAL, "PECD": "PECD 4.2", "EMHIRES": "EMHIRES", "Ninja": "Renewables.ninja"}
 SHORT = {C_UNC: "C", C_CAL: "Cc", "PECD": "P", "EMHIRES": "E", "Ninja": "N"}
 EUROSTAT_CAPACITY = "Eurostat nrg_inf_epcrw"
+RESTRICTED_SOURCES = ("Terna", "ENTSO-E NGC", "MAVIR", "SEAI")   # Redistributable = no
 CAPACITY_DIFF_LIST = 0.15   # year ends where Eurostat and the next source differ more are listed
 TRAINING_YEARS = tuple(range(2015, 2026))
 PECD_FLEET_YEAR = 2020
@@ -601,10 +602,31 @@ def official_wind(mods, area: str, country: str, tech: str, eurostat: bool = Tru
         return (present, psrc, []) if with_details else (present, psrc)
     eu, esrc = _official_wind_ranked(mods, area, country, tech, only=EUROSTAT_CAPACITY)
     ye, src = eurostat_first(eu, esrc, present, psrc)
+    if tech == "onshore":
+        t = mods["wind_fleet"].read_official(mods["official_tables"].wind_csv())
+        ye, src = replace_restricted(ye, src, eurostat_total_onshore(t[t["Area"] == area]))
     if not with_details:
         return ye, src
     other, osrc = _official_wind_ranked(mods, area, country, tech, drop=EUROSTAT_CAPACITY)
     return ye, src, capacity_differences(eu, other, osrc)
+
+
+def eurostat_total_onshore(t: pd.DataFrame) -> dict:
+    """{year: MW} at 31 December from Eurostat's rows of one area without a split into onshore and offshore: the
+    total is the onshore capacity if no source gives the area any offshore wind."""
+    if (t["Offshore (MW)"].astype(float) > 0).any():
+        return {}
+    t = t[(t["Source"] == EUROSTAT_CAPACITY) & t["Onshore (MW)"].isna() & t["Offshore (MW)"].isna()
+          & (t["Total (MW)"].astype(float) > 0) & t["As of"].astype(str).str.endswith("-12-31")]
+    return {int(str(d)[:4]): float(v) for d, v in zip(t["As of"], t["Total (MW)"])}
+
+
+def replace_restricted(ye: dict, src: dict, total: dict) -> tuple[dict, dict]:
+    """Year ends from a source that may not be redistributed (RESTRICTED_SOURCES) take Eurostat's total where there
+    is one, so that the published scores do not give a restricted value back (Bulgaria, onshore, end of 2014)."""
+    swap = {y for y in ye if str(src[y]).startswith(RESTRICTED_SOURCES) and y in total}
+    return ({y: total[y] if y in swap else v for y, v in ye.items()},
+            {y: f"{EUROSTAT_CAPACITY} (total)" if y in swap else s for y, s in src.items()})
 
 
 def _official_wind_ranked(mods, area: str, country: str, tech: str, only: str | None = None,

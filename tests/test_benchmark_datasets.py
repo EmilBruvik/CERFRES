@@ -249,6 +249,27 @@ def test_eurostat_first_and_differences():
     assert d[0]["ratio_eurostat_other"] == pytest.approx(1000 / 1200) and d[0]["differs_over_15pct"]
 
 
+def test_restricted_capacity_takes_eurostats_total():
+    t = pd.DataFrame({"Source": ["Eurostat nrg_inf_epcrw", "Eurostat nrg_inf_epcrw", "ENTSO-E NGC"],
+                      "As of": ["2014-12-31", "2015-12-31", "2014-12-31"],
+                      "Onshore (MW)": [np.nan, np.nan, 700.0], "Offshore (MW)": [np.nan, np.nan, 0.0],
+                      "Total (MW)": [600.0, 610.0, 700.0]})
+    total = bd.eurostat_total_onshore(t)
+    assert total == {2014: 600.0, 2015: 610.0}
+    ye, src = bd.replace_restricted({2014: 700.0, 2015: 720.0, 2016: 730.0},
+                                    {2014: "ENTSO-E NGC", 2015: "Energy-Charts", 2016: "ENTSO-E NGC"}, total)
+    assert ye == {2014: 600.0, 2015: 720.0, 2016: 730.0}   # an open source stays; 2016 has no total
+    assert src == {2014: "Eurostat nrg_inf_epcrw (total)", 2015: "Energy-Charts", 2016: "ENTSO-E NGC"}
+    t.loc[2, "Offshore (MW)"] = 30.0
+    assert bd.eurostat_total_onshore(t) == {}   # the total could hold offshore wind
+
+
+def test_entsoe_folder_is_the_one_in_config():
+    import config
+
+    assert bd.DEFAULTS["entsoe_dir"] == config.ACTUAL_GENERATION_DIR
+
+
 # ------------------------------------------------------------------ step 17: wind loss in the benchmark
 
 def test_wind_loss_factor_from_file_attributes():

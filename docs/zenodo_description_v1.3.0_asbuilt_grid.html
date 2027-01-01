@@ -1,0 +1,28 @@
+<p>Hourly wind and solar photovoltaic (PV) power generation in Europe on a grid of 5.5 &times; 5.5 km for 1995&ndash;2025, simulated with CERFRES version 1.3.0 for the <strong>as-built fleet</strong>, which means the installations in operation in each month. The output grows over the years as installations are added.</p>
+<p>This dataset supplements the CERFRES output dataset, <a href="https://doi.org/{DOI_MAIN}">https://doi.org/{DOI_MAIN}</a>. That record holds the same grid for a fixed 2025 fleet, the series per country and bidding zone for both fleets, the monthly correction factors and the validation data. Use the fixed 2025 fleet to study the effect of the weather alone. The code is available at <a href="https://github.com/EmilBruvik/CERFRES">https://github.com/EmilBruvik/CERFRES</a>.</p>
+<h3><strong>Files</strong></h3>
+<ul>
+<li><code>CERFRES_Europe_hourly_asbuilt_grid_{year}_v1.3.0.zip</code>, one per year, with <code>{year}_asbuilt_grid_uncalibrated.nc</code></li>
+<li><code>MD5SUMS.txt</code>: checksums</li>
+</ul>
+<h3><strong>Content</strong></h3>
+<p>Dimensions <code>time</code> (hourly), <code>y</code> and <code>x</code> (1069 &times; 1069), with <code>latitude</code> and <code>longitude</code> per cell. The grid is the same as in the main dataset. Values in MW per cell.</p>
+<ul>
+<li><code>wind_power_mw_onshore</code>, <code>wind_power_mw_offshore</code>: wind</li>
+<li><code>pv_power_mw</code>: utility-scale PV and solar thermal plants at their location</li>
+<li><code>pv_power_mw_distributed</code>: distributed PV, placed by population</li>
+</ul>
+<p>All values are <strong>uncorrected</strong>. In each hour, the cells sum to the as-built series of the countries and bidding zones in the main dataset.</p>
+<p>All times are UTC. Wind power is the instantaneous value at the time given. PV power is the mean over the hour that starts at the time given.</p>
+<h3><strong>Limitations</strong></h3>
+<ul>
+<li>The grid does not identify individual farms.</li>
+<li>The data terms of the Danish wind turbine register do not allow single farms to be shown. The output of the Danish farms from this register is spread within each zone over cells that represent at least three sites each, with shares that are fixed in time. The totals per zone are correct, but the location within the zone is not exact.</li>
+<li>Each cell keeps the hourly profile of the distributed PV of 2025. Only the amount follows the as-built fleet.</li>
+<li>Installations without a commissioning year are left out. Installations with only a commissioning year start on 1 July.</li>
+<li>Cells at a border can hold output from both countries, so use the country series for national totals.</li>
+<li>The monthly correction factors of the main dataset apply to whole zones and should not be applied to single cells.</li>
+</ul>
+<p>The method is described in <a href="https://github.com/EmilBruvik/CERFRES/blob/main/docs/asbuilt_grid.md">docs/asbuilt_grid.md</a>.</p>
+<h3><strong>Licence and attribution</strong></h3>
+<p>CC BY 4.0. Generated using Copernicus Climate Change Service information. Neither the European Commission nor ECMWF is responsible for any use that may be made of the information it contains.</p>

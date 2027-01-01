@@ -28,8 +28,9 @@ from national_validation_qa import ENTSOE, SERIES, YEAR, reported, simulated
 AREAS = ("Germany (DE)", "Portugal (PT)", "SE4")
 NAMES = {"SE4": "Sweden (SE4)"}
 TECHNOLOGIES = ("Wind", "PV")
-STYLE = {"text.usetex": True, "font.family": "serif", "font.size": 18, "axes.titlesize": 18,
-         "axes.labelsize": 18, "xtick.labelsize": 17, "ytick.labelsize": 17, "legend.fontsize": 17}
+# Font settings of Figs. 5-7 (plot_local_validation.py); the same figure width gives the same text size in the paper
+STYLE = {"text.usetex": True, "font.family": "serif", "font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9,
+         "xtick.labelsize": 8.5, "ytick.labelsize": 8.5, "legend.fontsize": 8.5, "axes.linewidth": 0.7}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,8 +44,8 @@ def main(argv: list[str] | None = None) -> int:
     sim, obs = simulated(args.series), reported(args.entsoe)
 
     plt.rcParams.update(STYLE)
-    fig = plt.figure(figsize=(18, 16))
-    grid = fig.add_gridspec(len(AREAS), 2, wspace=0.17, hspace=0.25)
+    fig = plt.figure(figsize=(7.2, 6.9))
+    grid = fig.add_gridspec(len(AREAS), 2, hspace=0.24, wspace=0.2, left=0.09, right=0.99, top=0.925, bottom=0.035)
     for i, area in enumerate(AREAS):
         for j, label in enumerate(TECHNOLOGIES):
             s = sim[label][area]
@@ -52,26 +53,28 @@ def main(argv: list[str] | None = None) -> int:
             e, v = s - o, o.notna()
             print(f"{area} {label}: {v.sum()} h, {(~v).sum()} h without complete data, "
                   f"FB {2 * e.sum() / (s[v] + o[v]).sum():+.3f}, r {s.corr(o):.3f}")
-            cell = grid[i, j].subgridspec(2, 1, hspace=0.05)
+            cell = grid[i, j].subgridspec(2, 1, height_ratios=(4, 3), hspace=0.06)
             top = fig.add_subplot(cell[0])
             low = fig.add_subplot(cell[1], sharex=top)
-            top.plot(s, color="#4477AA", lw=0.6, alpha=0.25)
-            top.plot(o, color="#EE6677", lw=0.6, alpha=0.25)
-            top.plot(s.rolling(24).mean(), color="#004488", lw=2, ls="--", label="Simulated (24h)")
-            top.plot(o.rolling(24).mean(), color="#BB5566", lw=2, ls="-", label="Reported (24h)")
-            top.set_title(f"({'abcdef'[2 * i + j]}) {NAMES.get(area, area)} -- {label}")
-            top.set_ylabel("Generation [MW]")
+            top.plot(s, color="#4477AA", lw=0.25, alpha=0.25)
+            top.plot(o, color="#EE6677", lw=0.25, alpha=0.25)
+            top.plot(s.rolling(24).mean(), color="#004488", lw=0.9, ls="--", label="Simulated (24h)")
+            top.plot(o.rolling(24).mean(), color="#BB5566", lw=0.9, ls="-", label="Reported (24h)")
+            top.set_title(f"({'abcdef'[2 * i + j]}) {NAMES.get(area, area)} -- {label}", pad=3)
             top.tick_params(labelbottom=False)
+            if j == 0:
+                top.set_ylabel("Generation [MW]")
+                low.set_ylabel("Error [MW]")
             if i == j == 0:
-                top.legend(framealpha=0.9)
-            low.plot(e, color="#228833", lw=0.6, alpha=0.25)
-            low.plot(e.rolling(24).mean(), color="#114419", lw=2, ls="-")
-            low.axhline(0, color="black", lw=1)
-            low.set_ylabel("Error [MW]")
-            low.xaxis.set_major_locator(mdates.MonthLocator())
+                fig.legend(*top.get_legend_handles_labels(), loc="upper center", ncols=2, frameon=False)
+            low.plot(e, color="#228833", lw=0.25, alpha=0.25)
+            low.plot(e.rolling(24).mean(), color="#114419", lw=0.9, ls="-")
+            low.axhline(0, color="black", lw=0.5)
+            low.xaxis.set_major_locator(mdates.MonthLocator(bymonth=range(1, 13, 2)))
+            low.xaxis.set_minor_locator(mdates.MonthLocator())
             low.xaxis.set_major_formatter(mdates.DateFormatter("%b"))
     fig.align_ylabels(fig.axes)
-    fig.savefig(args.output, dpi=300, bbox_inches="tight", pad_inches=0.02)
+    fig.savefig(args.output)
     return 0
 
 

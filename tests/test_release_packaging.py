@@ -54,6 +54,25 @@ def test_archive_holds_the_grid_under_its_name(tmp_path, monkeypatch):
     assert not any("per_farm" in n for n in names)
 
 
+def test_yearly_series_name_no_month_and_no_server_path(tmp_path):
+    import numpy as np
+    import xarray as xr
+
+    files = []
+    for m in (1, 2):
+        attrs = {"year": "2015", "month_number": f"{m:02d}", "month_name": "jan", "note": "kept",
+                 "restricted_series_source": f"{m:02d}.nc", "wind_other_losses_source_root": "/server/user/root"}
+        ds = xr.Dataset({"wind_power_mw": ("time", np.arange(24.0) + m)}, attrs=attrs,
+                        coords={"time": np.datetime64(f"2015-{m:02d}-01T01", "ns") + np.arange(24) * np.timedelta64(1, "h")})
+        files.append(tmp_path / f"{m:02d}.nc")
+        ds.to_netcdf(files[-1], engine="h5netcdf")
+    bra.combine_netcdf(files, tmp_path / "year.nc")
+    with xr.open_dataset(tmp_path / "year.nc") as ds:
+        assert dict(ds.attrs) == {"year": "2015", "note": "kept"}
+        assert ds.wind_power_mw.values.tolist() == [*(np.arange(24.0) + 1), *(np.arange(24.0) + 2)]
+    assert b"/server/user" not in (tmp_path / "year.nc").read_bytes()
+
+
 def _full_tables():
     paths = official_tables.full_paths()
     if paths is None:
@@ -204,6 +223,19 @@ def test_withheld_values_found_in_any_spelling(tmp_path):
     assert not wv.release_leaks({"README.md": "1 500.5 MW in 2024, 77 MW, year 2025"}, w)
     # identifiers and allowed phrases are not values
     assert not wv.release_leaks({"README.md": "Hidden: https://x.org/7421.3, registry 652, sha7421.3"}, w)
+
+
+def test_hour_counts_of_the_qa_table_are_not_capacities(tmp_path):
+    import withheld_values as wv
+
+    t = tmp_path / "t_full.csv"
+    t.write_text(TABLE, encoding="utf-8")
+    text = "Area,entsoe_hours,entsoe_mwh\nHidden,{},{}\n"
+    for name, hours, mwh, leaks in (("factor_qa_annual.csv", 652, 1, 0), ("factor_qa_annual.csv", 1, 652, 1),
+                                    ("other.csv", 652, 1, 1)):
+        p = tmp_path / name
+        p.write_text(text.format(hours, mwh), encoding="utf-8")
+        assert len(wv.check_release_texts([p], [t])) == leaks
 
 
 def test_a_published_note_does_not_make_a_withheld_value_public(tmp_path):

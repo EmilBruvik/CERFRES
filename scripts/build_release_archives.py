@@ -8,7 +8,7 @@ offshore wind factors (check_wind_split; --allow-no-split builds without them). 
 capacity tables and their README, from release 1.3.0; from step 19 also the ENTSO-E coverage table
 and the invalid-observation list) and the root's factor QA table (qa/factor_qa_annual.csv, which must
 have the coverage columns; --qa-table) are copied next to the zips, and every file is listed in
-MD5SUMS.txt; scripts/publish_zenodo.py uploads the whole folder.
+MD5SUMS.txt; scripts/publish_zenodo.py uploads them.
 
 Step 25: the yearly grid file's variables say that they hold the fixed 2025 fleet
 (FIXED_GRID_DESCRIPTIONS). With --asbuilt-grid, a second zip per year holds the as-built grid
@@ -45,6 +45,7 @@ import numpy as np
 import xarray as xr
 
 import regenerate_distributed_grid as rdg
+import wind_losses
 from withheld_values import check_release_texts
 
 
@@ -215,6 +216,17 @@ def monthly_files(folder: Path, suffix: str) -> list[Path]:
     return files
 
 
+# Global attributes of the monthly files that a yearly file does not carry: those that name one month or
+# its input files, and the path of the source root on the server.
+MONTH_ATTRS = ("month_number", "month_name", "restricted_series_source", "asbuilt_grid_inputs")
+SERVER_PATH_ATTRS = (wind_losses.ATTR_SOURCE,)
+
+
+def yearly_attrs(attrs: dict) -> dict:
+    """The global attributes attrs of a monthly file without MONTH_ATTRS and SERVER_PATH_ATTRS."""
+    return {k: v for k, v in attrs.items() if k not in (*MONTH_ATTRS, *SERVER_PATH_ATTRS)}
+
+
 def combine_netcdf(files: list[Path], output: Path) -> None:
     combined = xr.open_mfdataset(
         [str(path) for path in files],
@@ -229,6 +241,7 @@ def combine_netcdf(files: list[Path], output: Path) -> None:
     )
     try:
         combined = combined.sortby("time")
+        combined.attrs = yearly_attrs(combined.attrs)
         combined.to_netcdf(output, engine="h5netcdf")
     finally:
         combined.close()
@@ -465,7 +478,6 @@ ASBUILT_MEMBER = "{year}_asbuilt_grid_uncalibrated.nc"
 ASBUILT_FLEET = "as-built fleet of the month"
 ASBUILT_SAME_ATTRS = ("fleet", "asbuilt_grid_method", "asbuilt_grid_wind_placement", "asbuilt_grid_restricted_rule",
                       "asbuilt_grid_builder_commit", "cerfres_git_commit", "wind_other_losses_factor")
-MONTH_ATTRS = ("month_number", "asbuilt_grid_inputs")
 
 
 def _file_attrs(path: Path) -> dict[str, str]:
@@ -507,7 +519,7 @@ def build_asbuilt_year(task: tuple) -> tuple[int, str, int]:
     archive = out_dir / ASBUILT_ARCHIVE.format(year=year, version=version)
     if not archive.exists():
         files = asbuilt_inputs(root, year)
-        attrs = {k: v for k, v in _file_attrs(files[0]).items() if k not in MONTH_ATTRS}
+        attrs = yearly_attrs(_file_attrs(files[0]))
         attrs["year"] = str(year)
         with tempfile.TemporaryDirectory(prefix=f"cerfres_asbuilt_{year}_", dir=tmp_root) as tmp:
             grid_out = Path(tmp) / ASBUILT_MEMBER.format(year=year)

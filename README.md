@@ -2,7 +2,7 @@
 
 CERFRES is a framework for simulating high-resolution, hourly timeseries of Solar PV, Onshore Wind, and Offshore Wind power generation across Europe. The model maps individual power plant locations to a high-resolution weather grid, calculates physical power output from local weather conditions, and derives monthly correction factors against historical generation data. The published series are uncalibrated.
 
-The output dataset is on Zenodo. Version 1.2.0 is [10.5281/zenodo.24364875](https://doi.org/10.5281/zenodo.24364875), and [10.5281/zenodo.19537306](https://doi.org/10.5281/zenodo.19537306) always resolves to the latest version.
+The output dataset is on Zenodo. Version 1.3.0 has two records: the main dataset, [10.5281/zenodo.25864703](https://doi.org/10.5281/zenodo.25864703), and the grid for the as-built fleet, [10.5281/zenodo.25865420](https://doi.org/10.5281/zenodo.25865420). [10.5281/zenodo.19537306](https://doi.org/10.5281/zenodo.19537306) always resolves to the latest version of the main dataset.
 
 ## Installation
 
@@ -131,7 +131,7 @@ By default it runs 2025 down to 1995 (January to December within a year), so the
 
 Layout under the output root: `country-aggregated-production/{year}/`, `per-farm-production/{year}/`, `correction_factors_run/{year}/` (the factors as the run computes them), `per-farm-series/{year}/`, `figures/` and `logs/pipeline/`.
 
-- **Per-farm wind series (`per-farm-series/`, internal, never released).** From step 13 each month also writes `per-farm-series/{year}/{mm}_{year}_wind_farms.nc`: the as-built wind power (MW, float32, compressed) of every farm in operation in the month (`wind_farms.farm_groups`), with farm id, country, area, onshore/offshore, capacity, coordinates, sources and register ids. A farm whose register rows lie in two bidding zones carries the zone of its largest row, while the area series splits it by row; so in Sweden the farm sums of SE2 and SE3 differ from the area series by up to about 100 MW in a month (Vindbrukskollen project TIO877, 286 MW, and a few smaller ones across the SE2/SE3 border; Sweden's total is the same). From the step 13 addendum, a month that computes solar also writes `{mm}_{year}_pv_farms.nc`: the as-built utility PV of every tracker row in operation (MW, float32; times its TZ-scaling multiplier, which is stored), with GEM phase and location ids, name, country, area, capacity and rating, technology, start, coordinates and source, plus each area's as-built distributed PV (`distributed_pv_power_mw`, dimension `distributed_area`). Use it for validation per farm, technology or region. **These files contain per-farm values derived from registers whose per-farm data may not be redistributed (ENS, Denmark)**, so they are for internal use only: `scripts/build_release_archives.py` never reads them and stops if one turns up among the released files. They are not needed for resuming a run.
+- **Per-farm wind series (`per-farm-series/`, internal, never released).** From step 13 each month also writes `per-farm-series/{year}/{mm}_{year}_wind_farms.nc`: the as-built wind power (MW, float32, compressed) of every farm in operation in the month (`wind_farms.farm_groups`), with farm id, country, area, onshore/offshore, capacity, coordinates, sources and register ids. A farm whose register rows lie in two bidding zones carries the zone of its largest row, while the area series splits it by row; so in Sweden the farm sums of SE2 and SE3 differ from the area series by up to about 100 MW in a month (Vindbrukskollen project TIO877, 286 MW, and a few smaller ones across the SE2/SE3 border; Sweden's total is the same). From the step 13 addendum, a month that computes solar also writes `{mm}_{year}_pv_farms.nc`: the as-built utility PV of every tracker row in operation (MW, float32; times its TZ-scaling multiplier, which is stored), with GEM phase and location ids, name, country, area, capacity and rating, technology, start, coordinates and source, plus each area's as-built distributed PV (`distributed_pv_power_mw`, dimension `distributed_area`). Use it for validation per farm, technology or region. **These files contain per-farm values derived from registers whose per-farm data may not be redistributed (ENS, Denmark)**, so they are for internal use only: `scripts/build_release_archives.py` never reads them and stops if one turns up among the released files. They are not needed for resuming a run. Only the Norwegian onshore farms are published, in a file of their own in the validation archive (`scripts/export_validation_archive.py`; NVE's data are open, NLOD 2.0).
 
 - **Resume.** A month is done when its gridded file `per-farm-production/{year}/{mm}_{year}_pv_wind_grid.nc` exists; it is written last and renamed into place, so it is never half written. Done months are skipped, so the same command resumes where the run stopped. Before a month runs, its leftover temporary files (`.tmp_{mm}_{year}_*.nc`) are removed.
 - **Provenance (step 14).** Every month file records `cerfres_version`, `cerfres_git_commit` (the 12-character commit, with `+changes.<hash>` when the working tree differs from it; "unknown (...)" without git or outside a repository), `cerfres_snapshots` (the register snapshot dates, pinned in `config.py`, and the GEM tracker files) and `cerfres_settings` (JSON: the wind and PV settings that change the values, including `--wind-turbines`, `--wind-wakes` and `--pv-from`). The driver prints them at the start and refuses (exit 3) to resume a root whose finished months differ in any of them, or have none of them, unless `--allow-mixed`. Run a production root from a frozen clone (below) so that the commit stays the same for the whole run.
@@ -271,16 +271,18 @@ CERFRES/
 │   ├── rule1_checksums.py                 # Checksums of the protected grid variables
 │   ├── apply_wind_losses.py               # Steps 17-18: new root with the 10 % wind loss applied to a finished run, and the onshore/offshore split of the country series
 │   ├── benchmark_datasets.py              # Steps 16-18: benchmark against PECD 4.2, EMHIRES and Ninja (docs/benchmark.md)
+│   ├── export_validation_archive.py       # Validation archive: simulated Norwegian farm series and benchmark scores, without restricted capacities
 │   ├── fetch_pecd.py                      # Step 16: downloads PECD 4.2 from the CDS
 │   ├── build_release_archives.py          # Builds the yearly zips; from 1.3.0 also copies the official capacity tables and their README (data/official_capacity_README.md); from step 19 the coverage files and qa/factor_qa_annual.csv
-│   └── publish_zenodo.py                  # Creates a new Zenodo version
+│   ├── build_validation_zip.py            # validation.zip of a release: observations, simulated Norwegian farms and benchmark scores
+│   └── publish_zenodo.py                  # Uploads a release to drafts on Zenodo (see "Publishing a release"); never publishes
 ├── notebooks/
 │   ├── complementarity_analysis.ipynb     # Analysis of wind/solar complementarity across Europe
 │   └── validation.ipynb                   # Model validation against ENTSO-E actual generation
 ├── docs/
 │   ├── benchmark.md                       # Steps 16-18: benchmark rules, outputs and the commands for the final tables
 │   ├── fleet_sources.md                   # From 1.3.0: farm-list sources per country, licences, scaling to official totals (e.g. Italy's CERFRES estimate wind rows) and their checks
-│   └── zenodo_description_v1.2.0.html     # Dataset description for the Zenodo record
+│   └── zenodo_description_v*.html         # Dataset descriptions for the Zenodo records
 └── tests/                                 # Run with: python -m pytest tests
 ```
 
@@ -317,7 +319,7 @@ For each area and hour, `pv_power_mw` plus `pv_power_mw_distributed` adds up to 
 
 Distributed (rooftop) PV (from 1.3.0, step 13 addendum) is placed by population (WorldPop 2026) and has its own profile: a fixed system facing the equator at the population-weighted centre of each 0.5° box, so each populated cell carries its box's profile. Its tilt is 35° (step 14, `config.PV_ROOFTOP_TILT_DEG`; in the step 13 addendum |latitude| − 5°). **The tilt is an assumption**: no open source gives rooftop tilts per country. It is recorded in the attribute `rooftop_tilt_deg`. Up to 1.3.0's step 13 it carried the profile of the country's utility farms. The zones of Denmark, Norway and Sweden take their share of the country's distributed PV by population and spread it over their own cells; before, Danish and Swedish zones were spread over the whole country.
 
-There is no as-built distributed grid. Use the country series for the as-built fleet.
+The as-built fleet has its own grid, released as a separate zip per year (see `docs/asbuilt_grid.md`).
 
 ### Correction factors
 
@@ -374,6 +376,28 @@ ENTSO-E does not report all generation in every country. A factor calibrated on 
 - **Hours:** ENTSO-E's energy is summed over the hours it reports and scaled to the full year (energy × hours of the year / reported hours). The column `entsoe_reported_share` gives the reported share. With fewer than half the hours reported (zones: the country's share) the year is `no_entsoe`, because scaling a few hours to a year says nothing about coverage (Croatia wind 2018: 0.01 % of the hours).
 - **Invalid rule** (fixed before its effect on the factors was looked at; `entsoe_coverage.derive_invalid_periods`, applied the same way to every area and technology). `low` in 3 or more consecutive years makes those years invalid. Any year that is not `low` (`ok`, `high`, `no_eurostat`, `no_entsoe`) breaks the run. The period is extended to the following years without Eurostat data only while ENTSO-E still reports at least half the hours and its scaled energy stays below 0.8 × the last Eurostat value, i.e. ENTSO-E shows no sign that the reporting changed. `high` years are listed in `data/entsoe_coverage_high.csv` and are never marked. The three hand entries (Netherlands PV from October 2018, Switzerland PV 2015–2019, Austria PV 2019–2023) are merged with the derived periods. The result is `data/invalid_observations.csv`, with the source, the low years, the extension and the ratio range of each entry. A `Wind` entry applies to `Wind_Factor`, `Wind_Onshore_Factor` and `Wind_Offshore_Factor`.
 - **Rebuild:** `python scripts/build_entsoe_coverage.py --out-dir DIR` (ENTSO-E files, the Eurostat snapshot under `benchmark_inputs/eurostat/nrg_bal_peh/`). Copy the four outputs into `data/` to change the list.
+
+## Publishing a release
+
+After `scripts/build_release_archives.py` and `scripts/export_validation_archive.py`, on the machine that holds the release folder:
+
+```bash
+python scripts/build_validation_zip.py                    # validation.zip in zenodo-upload-v{version}/
+python scripts/publish_zenodo.py plan --record main       # files and sizes, and the same for asbuilt
+
+read -rs ZENODO_TOKEN && export ZENODO_TOKEN              # scopes deposit:write and deposit:actions
+python scripts/publish_zenodo.py create --record main     # new version of the dataset, prints page and reserved DOI
+python scripts/publish_zenodo.py create --record asbuilt  # record of the as-built grid
+# On each draft's page: "Manage storage", assign what plan asks for
+python scripts/publish_zenodo.py upload --record main     # repeat to continue after an interruption
+python scripts/publish_zenodo.py upload --record asbuilt
+python scripts/publish_zenodo.py metadata --record main
+python scripts/publish_zenodo.py metadata --record asbuilt
+python scripts/publish_zenodo.py check --record main
+python scripts/publish_zenodo.py check --record asbuilt
+```
+
+Then review the drafts and publish them on their web pages. `--record full` puts everything into one record instead. The script never publishes, and it changes nothing in published versions.
 
 ## Known Issues
 

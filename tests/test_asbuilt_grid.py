@@ -515,7 +515,8 @@ def test_asbuilt_zip_holds_one_file(tmp_path):
         assert zf.namelist() == ["2025_asbuilt_grid_uncalibrated.nc"]
         zf.extractall(tmp_path / "x")
     with netCDF4.Dataset(tmp_path / "x" / "2025_asbuilt_grid_uncalibrated.nc") as ds:
-        assert ds.fleet == bag.FLEET_LABEL and ds.year == "2025" and "month_number" not in ds.ncattrs()
+        assert ds.fleet == bag.FLEET_LABEL and ds.year == "2025"
+        assert not set(ds.ncattrs()) & {*bra.MONTH_ATTRS, *bra.SERVER_PATH_ATTRS}
         assert ds.dimensions["time"].size == 12 * T
 
 
