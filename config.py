@@ -383,7 +383,8 @@ OFFICIAL_PV_CAPACITY_CSV = Path(__file__).resolve().parent / "data" / "official_
 #Terna, ENTSO-E NGC, MAVIR, SEAI), kept OUTSIDE git (step 9, Emil, 7 December 2026): written by
 #scripts/fetch_official_capacity.py to <OFFICIAL_CAPACITY_FULL_DIR>/<YYYY-MM-DD>/
 #official_{wind,pv}_capacity_full.csv, a new dated folder each build. official_tables.py reads the
-#folder OFFICIAL_CAPACITY_FULL_DATE, or the latest dated folder if None. The environment variable
+#folder OFFICIAL_CAPACITY_FULL_DATE, or the latest dated folder if None; without any full table it uses
+#the filtered tables above, with a warning. The environment variable
 #named by OFFICIAL_CAPACITY_FULL_ENV overrides the folder: a root of dated folders, or one dated folder.
 OFFICIAL_CAPACITY_FULL_ENV = "CERFRES_OFFICIAL_FULL_DIR"
 OFFICIAL_CAPACITY_FULL_DIR = FLEET_REGISTER_DIR / "official_capacity" / "tables"

@@ -75,6 +75,28 @@ def test_the_fallback_warns_loudly_and_names_the_countries(tmp_path, fresh, caps
     assert otab.resolve() is t
 
 
+@pytest.mark.parametrize("make_root", [False, True])
+def test_a_pinned_date_falls_back_without_any_full_table(tmp_path, fresh, capsys, make_root):
+    """As with the published input data: config.py pins a date, but there are no full tables."""
+    root = tmp_path / "tables"
+    if make_root:
+        (root / "inputs").mkdir(parents=True)
+    fresh.setenv(config.OFFICIAL_CAPACITY_FULL_ENV, str(root))
+    fresh.setattr(config, "OFFICIAL_CAPACITY_FULL_DATE", "2026-12-19")
+    with pytest.warns(otab.FilteredTablesWarning):
+        t = otab.resolve(refresh=True)
+    assert t.mode == otab.FILTERED and t.folder is None
+    assert "WARNING" in capsys.readouterr().err
+
+
+def test_a_wrong_pinned_date_beside_other_tables_is_an_error(tmp_path, fresh):
+    _fake_full(tmp_path / "2026-01-01")
+    fresh.setenv(config.OFFICIAL_CAPACITY_FULL_ENV, str(tmp_path))
+    fresh.setattr(config, "OFFICIAL_CAPACITY_FULL_DATE", "2026-12-19")
+    with pytest.raises(FileNotFoundError, match="2026-12-19.*but in 2026-01-01"):
+        otab.resolve(refresh=True)
+
+
 def test_an_incomplete_full_folder_is_an_error_not_a_mix(tmp_path, fresh):
     folder = tmp_path / "2026-01-01"
     folder.mkdir()

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1 (not released)
+
+### Fixed
+
+- **CERFRES runs without the official capacity tables that may not be redistributed.** `config.OFFICIAL_CAPACITY_FULL_DATE` pins the tables of the release, and 1.3.0 stopped with a `FileNotFoundError` when they were missing, for example with only the [input data on Zenodo](https://doi.org/10.5281/zenodo.25894107). `official_tables.py` now uses the filtered tables in `data/` with its warning. A pinned date that is missing beside other dated tables is still an error. Results with the full tables are unchanged. Tests: `tests/test_official_tables.py`.
+
 ## 1.3.0 (1 January 2027; dataset [10.5281/zenodo.25864703](https://doi.org/10.5281/zenodo.25864703), as-built grid [10.5281/zenodo.25865420](https://doi.org/10.5281/zenodo.25865420))
 
 ### Fixed

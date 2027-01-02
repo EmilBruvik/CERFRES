@@ -32,6 +32,7 @@ are two tables per kind (step 9, 7 December 2026):
 
 The pipeline, the scaling, the distributed-PV residual and the QA read the full tables through
 `official_tables.py` when they are available. Without them they fall back to the filtered tables,
+also when `config.OFFICIAL_CAPACITY_FULL_DATE` pins a date (since 1.3.1; 1.3.0 stops instead),
 with a loud warning (`FilteredTablesWarning`) that names the countries whose targets change
 (Italy, Hungary, Ireland) and those whose QA changes; the two are never mixed. Rebuild the full
 tables on a fresh clone, from the snapshots on the drive and the inputs file

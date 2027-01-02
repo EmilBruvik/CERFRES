@@ -12,10 +12,12 @@ Two tables per kind (wind, PV):
 
 resolve() picks one pair for the whole process: the full pair when both full tables exist in the
 chosen folder, else the filtered pair, with a FilteredTablesWarning (also printed to stderr) that
-names the countries whose targets or QA change. A folder with only one of the two full tables is an
-error, so the two kinds never mix. Every reader of the tables goes through wind_csv() / pv_csv() /
-read_wind() / read_pv(); tests/test_official_tables.py checks that no other module reads
-config.OFFICIAL_*_CAPACITY_CSV directly.
+names the countries whose targets or QA change. Without any full table the filtered pair is also used
+when config.OFFICIAL_CAPACITY_FULL_DATE pins a date. A folder with only one of the two full tables is
+an error, so the two kinds never mix, and so is a pinned date missing beside other dated tables.
+Every reader of the tables goes through wind_csv() / pv_csv() / read_wind() / read_pv();
+tests/test_official_tables.py checks that no other module reads config.OFFICIAL_*_CAPACITY_CSV
+directly.
 """
 from __future__ import annotations
 
@@ -87,19 +89,20 @@ def _has_any(folder: Path) -> bool:
 def full_folder(root: Path | None = None, date: str | None = None) -> Path | None:
     """The dated folder holding the full tables: root itself if it holds them, else root/date
     (date: argument, else config.OFFICIAL_CAPACITY_FULL_DATE), else the latest dated subfolder that
-    holds one; None if there is none. A date that is set but missing is an error."""
+    holds one; None if there is none, also with a date set (the code is used without the tables that
+    may not be redistributed). A date that is missing beside other dated tables is an error."""
     root = full_root() if root is None else Path(root)
     if _has_any(root):
         return root
     date = config.OFFICIAL_CAPACITY_FULL_DATE if date is None else date
-    if date:
-        folder = root / date
-        if not _has_any(folder):
-            raise FileNotFoundError(f"no full official tables in {folder} (config.OFFICIAL_CAPACITY_FULL_DATE)")
-        return folder
+    if date and _has_any(root / date):
+        return root / date
     if not root.is_dir():
         return None
     dated = sorted(p for p in root.iterdir() if p.is_dir() and _DATED.match(p.name) and _has_any(p))
+    if date and dated:
+        raise FileNotFoundError(f"no full official tables in {root / date} (config.OFFICIAL_CAPACITY_FULL_DATE), "
+                                f"but in {', '.join(p.name for p in dated)}")
     return dated[-1] if dated else None
 
 

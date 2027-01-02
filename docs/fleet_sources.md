@@ -203,7 +203,8 @@ the "no" rows are not in it either. `fetch_official_capacity.py` writes two tabl
 distributed-PV residual, QA) goes through `official_tables.py`: the full tables when they exist,
 else the filtered ones with a loud `FilteredTablesWarning` naming the countries whose targets change
 (Italy, Hungary, Ireland) and whose preferred QA value changes (`QA_WITHOUT_WITHHELD`, measured by
-running the totals QA both ways); a folder with only one full table is an error, and the totals QA
+running the totals QA both ways); a folder with only one full table is an error, so is a pinned date that is missing beside other
+dated tables (1.3.0 also stopped when there were no full tables at all), and the totals QA
 checks that wind and PV are the same kind. The release copies `data/` as it is
 (`copy_release_data`; a "no" row, a difference from the full tables' "yes" rows or a withheld value
 in any copied file stops it). In this document, the CHANGELOG and the README, withheld figures are
