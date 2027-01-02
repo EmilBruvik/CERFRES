@@ -19,6 +19,9 @@ identifiers:
     value: "10.5281/zenodo.20772916"
     description: "CERFRES software archive, version 1.0"
   - type: doi
+    value: "10.5281/zenodo.25878597"
+    description: "CERFRES software archive, version 1.3.0"
+  - type: doi
     value: "10.5281/zenodo.19537306"
     description: "CERFRES output dataset, all versions"
   - type: doi
@@ -27,6 +30,9 @@ identifiers:
   - type: doi
     value: "10.5281/zenodo.25865420"
     description: "CERFRES output on the 5.5 km grid for the as-built fleet, version 1.3.0"
+  - type: doi
+    value: "10.5281/zenodo.25894107"
+    description: "CERFRES input data, version 1.3.0"
 license: MIT
 keywords:
   - renewable energy

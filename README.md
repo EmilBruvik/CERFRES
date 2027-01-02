@@ -2,7 +2,7 @@
 
 CERFRES is a framework for simulating high-resolution, hourly timeseries of Solar PV, Onshore Wind, and Offshore Wind power generation across Europe. The model maps individual power plant locations to a high-resolution weather grid, calculates physical power output from local weather conditions, and derives monthly correction factors against historical generation data. The published series are uncalibrated.
 
-The output dataset is on Zenodo. Version 1.3.0 has two records: the main dataset, [10.5281/zenodo.25864703](https://doi.org/10.5281/zenodo.25864703), and the grid for the as-built fleet, [10.5281/zenodo.25865420](https://doi.org/10.5281/zenodo.25865420). [10.5281/zenodo.19537306](https://doi.org/10.5281/zenodo.19537306) always resolves to the latest version of the main dataset.
+The output dataset is on Zenodo. Version 1.3.0 has two records: the main dataset, [10.5281/zenodo.25864703](https://doi.org/10.5281/zenodo.25864703), and the grid for the as-built fleet, [10.5281/zenodo.25865420](https://doi.org/10.5281/zenodo.25865420). [10.5281/zenodo.19537306](https://doi.org/10.5281/zenodo.19537306) always resolves to the latest version of the main dataset. The input data that may be redistributed are archived in [10.5281/zenodo.25894107](https://doi.org/10.5281/zenodo.25894107) (see [Data Requirements](#data-requirements)).
 
 ## Installation
 
@@ -18,14 +18,26 @@ Packages: `numpy`, `pandas`, `xarray`, `scipy`, `pvlib`, `turbine_models`, `rast
 
 ## Data Requirements
 
-The scripts use three external datasets that must be downloaded separately. All paths are configured in `config.py` (see [Configuration](#configuration) below).
+The farm lists, national registers, population rasters and bidding-zone polygons that version 1.3.0 was made with are archived on Zenodo: [10.5281/zenodo.25894107](https://doi.org/10.5281/zenodo.25894107). Each source keeps its own license, listed in the README of the record. To use them:
+
+1. Download `input_data.zip` and `input_data_transitionzero_CC-BY-NC-4.0.zip` and extract both into the same folder. The second file holds the rows of the GEM solar tracker that come from TransitionZero and may not be used commercially. The model does not simulate them, but uses their total capacity per country to scale the other solar farms.
+2. Run `python input_data/Solar_data/combine_solar_tracker.py`. It puts the solar tracker together again and checks that it equals the original file.
+3. Change these settings in `config.py`:
+   - `DATA_ROOT = Path("/path/to/input_data")`
+   - `OFFICIAL_CAPACITY_FULL_DATE = None`, only needed with version 1.3.0, which otherwise stops. Later versions give a warning instead. In both cases the model uses the official capacities in `data/`. They lack the values of Terna, MAVIR, SEAI and the ENTSO-E power statistics, which may not be redistributed. The results for Italy, Hungary and Ireland then differ from the release.
+   - `"Denmark": "GEM"` in `WIND_FLEET_SOURCES`, or download the Danish register with `scripts/fetch_dk_registers.py`. The register states no license and is not in the archive. With GEM, the results for Danish wind power differ from the release.
+4. Put the CERRA files into the same folder (see [Configuration](#configuration) below). ENTSO-E generation is only needed for the correction factors, and the files used are in `validation.zip` of the [main dataset](https://doi.org/10.5281/zenodo.25864703).
+
+The original sources are:
 
 | Dataset | Description | Download |
 |---------|-------------|----------|
 | CERRA single-level | Hourly surface variables (irradiance, 10 m wind, temperature, albedo) | [CDS](https://cds.climate.copernicus.eu/datasets/reanalysis-cerra-single-levels) |
-| CERRA multi-level | Hourly wind at height levels (100 m wind speed) | [CDS](https://cds.climate.copernicus.eu/datasets/reanalysis-cerra-height-levels) |
+| CERRA multi-level | Hourly wind at height levels (30–200 m wind speed) | [CDS](https://cds.climate.copernicus.eu/datasets/reanalysis-cerra-height-levels) |
 | GEM Solar Power Tracker | Asset-level solar PV database | [GEM](https://globalenergymonitor.org/projects/global-solar-power-tracker/download-data/) |
 | GEM Wind Power Tracker | Asset-level wind farm database | [GEM](https://globalenergymonitor.org/projects/global-wind-power-tracker/download-data/) |
+| National registers | Wind farms in Germany, France, the United Kingdom, Sweden, Denmark and Norway, and solar PV in Germany | [docs/fleet_sources.md](docs/fleet_sources.md) |
+| WorldPop | Population 2026 on a 1 km grid | [WorldPop](https://www.worldpop.org) |
 | ENTSO-E generation | Actual hourly aggregated generation per production type | [ENTSO-E Transparency](https://transparency.entsoe.eu/) |
 
 
@@ -50,6 +62,8 @@ DATA_ROOT/
 ├── Wind_data/
 │   ├── Global-Wind-Power-Tracker-February-2026.csv
 │   └── Global-Wind-Power-Tracker-February-2026-Below_Threshold.csv
+├── fleet_registers/{country}/{source}/{date}/         # National registers
+├── pypsa-eur/data/bidding_zones_entsoepy/archive/v0.6.18/bidding_zones_entsoepy.geojson
 ├── Actual_Generation/AggregatedGenerationPerType_2026-12-23/{year}/{year}_{mm}_AggregatedGenerationPerType_16.1.B_C_r3.csv
 └── highres-renewable-dataset/uncalibrated-v1.2/   # Output root (created automatically)
     ├── country-aggregated-production/
@@ -275,6 +289,8 @@ CERFRES/
 │   ├── fetch_pecd.py                      # Step 16: downloads PECD 4.2 from the CDS
 │   ├── build_release_archives.py          # Builds the yearly zips; from 1.3.0 also copies the official capacity tables and their README (data/official_capacity_README.md); from step 19 the coverage files and qa/factor_qa_annual.csv
 │   ├── build_validation_zip.py            # validation.zip of a release: observations, simulated Norwegian farms and benchmark scores
+│   ├── build_input_archive.py             # Input data that may be redistributed (trackers, registers, population, zones) as two zips; --check compares the farm tables made from them with the originals
+│   ├── combine_solar_tracker.py           # Puts GEM's solar tracker together again from the two parts in those zips
 │   └── publish_zenodo.py                  # Uploads a release to drafts on Zenodo (see "Publishing a release"); never publishes
 ├── notebooks/
 │   ├── complementarity_analysis.ipynb     # Analysis of wind/solar complementarity across Europe
